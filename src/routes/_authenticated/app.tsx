@@ -122,9 +122,7 @@ function ChatApp() {
   const isOwner = server?.owner_id === me;
   const q = find.trim().toLowerCase();
   const shownConvs = q ? listed.filter((c) => convTitle(c).toLowerCase().includes(q)) : listed;
-  const dmWith = new Set(convs.filter((c) => c.type === "direct").flatMap((c) => c.members.map((m) => m.id)));
   const people = q ? Object.values(users).filter((u) => u.id !== me && (u.username + " " + (u.display_name ?? "")).toLowerCase().includes(q) && !shownConvs.some((c) => c.type === "direct" && c.members.some((m) => m.id === u.id))) : [];
-  void dmWith;
   async function openDm(uid: string) {
     const r = await db.rpc("start_direct", { _other: uid });
     if (r.error) { toast.error(r.error.message); return; }

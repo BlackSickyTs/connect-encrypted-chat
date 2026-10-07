@@ -308,10 +308,82 @@ export type Database = {
           },
         ]
       }
+      user_blocks: {
+        Row: {
+          blocked_id: string
+          blocker_id: string
+          created_at: string
+          id: string
+        }
+        Insert: {
+          blocked_id: string
+          blocker_id: string
+          created_at?: string
+          id?: string
+        }
+        Update: {
+          blocked_id?: string
+          blocker_id?: string
+          created_at?: string
+          id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_blocks_blocked_id_fkey"
+            columns: ["blocked_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "user_blocks_blocker_id_fkey"
+            columns: ["blocker_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      user_mutes: {
+        Row: {
+          created_at: string
+          id: string
+          target_id: string
+          target_type: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          target_id: string
+          target_type: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          target_id?: string
+          target_type?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "user_mutes_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       users: {
         Row: {
           about: string | null
+          accent_color: string | null
+          avatar_decoration: string | null
           avatar_url: string | null
+          banner_color: string | null
+          banner_url: string | null
           created_at: string
           display_name: string | null
           email: string
@@ -319,14 +391,21 @@ export type Database = {
           key_backup: string | null
           key_salt: string | null
           last_seen: string | null
+          nameplate: string | null
           password_hash: string | null
+          profile_effect: string | null
+          pronouns: string | null
           public_key: string | null
           updated_at: string
           username: string
         }
         Insert: {
           about?: string | null
+          accent_color?: string | null
+          avatar_decoration?: string | null
           avatar_url?: string | null
+          banner_color?: string | null
+          banner_url?: string | null
           created_at?: string
           display_name?: string | null
           email: string
@@ -334,14 +413,21 @@ export type Database = {
           key_backup?: string | null
           key_salt?: string | null
           last_seen?: string | null
+          nameplate?: string | null
           password_hash?: string | null
+          profile_effect?: string | null
+          pronouns?: string | null
           public_key?: string | null
           updated_at?: string
           username: string
         }
         Update: {
           about?: string | null
+          accent_color?: string | null
+          avatar_decoration?: string | null
           avatar_url?: string | null
+          banner_color?: string | null
+          banner_url?: string | null
           created_at?: string
           display_name?: string | null
           email?: string
@@ -349,7 +435,10 @@ export type Database = {
           key_backup?: string | null
           key_salt?: string | null
           last_seen?: string | null
+          nameplate?: string | null
           password_hash?: string | null
+          profile_effect?: string | null
+          pronouns?: string | null
           public_key?: string | null
           updated_at?: string
           username?: string
@@ -372,6 +461,7 @@ export type Database = {
         Returns: string
       }
       create_server: { Args: { _name: string }; Returns: string }
+      dm_blocked: { Args: { _cid: string }; Returns: boolean }
       ensure_my_profile: { Args: never; Returns: undefined }
       ensure_user_row: {
         Args: { _email: string; _id: string; _meta: Json }
@@ -385,6 +475,7 @@ export type Database = {
           public_key: string
         }[]
       }
+      is_blocked_between: { Args: { _a: string; _b: string }; Returns: boolean }
       is_conv_member: { Args: { _cid: string }; Returns: boolean }
       is_server_admin: { Args: { _sid: string }; Returns: boolean }
       is_server_member: { Args: { _sid: string }; Returns: boolean }

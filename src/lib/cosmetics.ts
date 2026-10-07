@@ -1,7 +1,7 @@
 // Prebuilt profile cosmetics. All are pure CSS animations (no downloads).
 export type Decoration = { id: string; name: string; kind: "spin" | "pulse" | "dash" | "orbit"; colors: string[] };
 export type Nameplate = { id: string; name: string; kind: "shimmer" | "wave" | "glow"; colors: string[] };
-export type Effect = { id: string; name: string; kind: "fall" | "rise" | "twinkle" | "aurora" | "scan"; glyph?: string; colors: string[] };
+export type Effect = { id: string; name: string; kind: "fall" | "rise" | "twinkle" | "aurora" | "scan"; glyph?: string | undefined; colors: string[] };
 
 const d = (id: string, name: string, kind: Decoration["kind"], ...colors: string[]): Decoration => ({ id, name, kind, colors });
 export const DECORATIONS: Decoration[] = [

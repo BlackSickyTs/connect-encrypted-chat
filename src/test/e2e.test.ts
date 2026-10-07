@@ -1,5 +1,5 @@
 import { describe, it, expect, vi } from "vitest";
-const store: Record<string, any> = {};
+const store: { cur?: any } = {};
 vi.mock("@/integrations/supabase/client", () => ({
   supabase: { rpc: async (name: string, args: any) => {
     if (name === "get_my_key_backup") return { data: store.cur ? [store.cur] : [], error: null };

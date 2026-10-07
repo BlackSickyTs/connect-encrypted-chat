@@ -65,6 +65,7 @@
   --color-bubble-me-foreground: var(--bubble-me-foreground);
   --color-bubble-them: var(--bubble-them);
   --color-online: var(--online);
+  --color-receipt-read: var(--receipt-read);
   --font-sans: var(--font-sans);
   --font-display: var(--font-display);
 }
@@ -96,6 +97,7 @@
   --bubble-me-foreground: oklch(0.12 0 0);
   --bubble-them: oklch(0.22 0 0);
   --online: oklch(0.75 0.17 150);
+  --receipt-read: oklch(0.7 0.16 245);
   --chart-1: oklch(0.8 0 0); --chart-2: oklch(0.6 0 0); --chart-3: oklch(0.45 0 0); --chart-4: oklch(0.35 0 0); --chart-5: oklch(0.25 0 0);
   --sidebar: oklch(0.15 0 0); --sidebar-foreground: oklch(0.96 0 0); --sidebar-primary: oklch(0.97 0 0); --sidebar-primary-foreground: oklch(0.13 0 0);
   --sidebar-accent: oklch(0.22 0 0); --sidebar-accent-foreground: oklch(0.96 0 0); --sidebar-border: oklch(1 0 0 / 8%); --sidebar-ring: oklch(0.7 0 0);

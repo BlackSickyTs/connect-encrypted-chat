@@ -434,7 +434,13 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
           return cur;
         });
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "message_receipts" }, () => loadReceipts(msgs.map((message) => message.id)))
+      .on("postgres_changes", { event: "*", schema: "public", table: "message_receipts" }, (payload: any) => {
+        setReceipts((current) => {
+          if (payload.eventType === "DELETE") return current.filter((receipt) => !(receipt.message_id === payload.old.message_id && receipt.user_id === payload.old.user_id));
+          const next = payload.new as Receipt;
+          return [...current.filter((receipt) => !(receipt.message_id === next.message_id && receipt.user_id === next.user_id)), next];
+        });
+      })
       .subscribe();
     const onVisible = () => markVisibleMessagesRead();
     document.addEventListener("visibilitychange", onVisible);
@@ -515,8 +521,12 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
                     : textOf(m) ? <p className="whitespace-pre-wrap break-words">{textOf(m)}</p> : null}
                    <span className="mt-0.5 flex items-center justify-end gap-1 text-right text-[10px] opacity-60">
                      {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                     {mine && <CheckCheck aria-label={expectedReaderIds.length > 0 && expectedReaderIds.every((id) => receipts.some((receipt) => receipt.message_id === m.id && receipt.user_id === id)) ? "Read" : "Delivered"}
-                       className={cn("h-3.5 w-3.5", expectedReaderIds.length > 0 && expectedReaderIds.every((id) => receipts.some((receipt) => receipt.message_id === m.id && receipt.user_id === id)) ? "text-primary opacity-100" : "text-muted-foreground")} />}
+                     {mine && (() => {
+                       const intendedReaders = Object.keys(m.keys ?? {}).filter((id) => id !== me);
+                       const readers = intendedReaders.length ? intendedReaders : expectedReaderIds;
+                       const read = readers.length > 0 && readers.every((id) => receipts.some((receipt) => receipt.message_id === m.id && receipt.user_id === id));
+                       return <CheckCheck aria-label={read ? "Read" : "Delivered"} className={cn("h-3.5 w-3.5", read ? "text-receipt-read opacity-100" : "text-muted-foreground")} />;
+                     })()}
                   </span>
                 </div>
               </div>

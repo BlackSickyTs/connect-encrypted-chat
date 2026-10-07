@@ -8,7 +8,7 @@ const config: CapacitorConfig = {
   webDir: "capacitor-www",
   backgroundColor: "#0a0a0a",
   server: {
-    url: "https://project--704c5640-71c8-42c6-a1c9-eecd6c4ab6c7.lovable.app/app",
+    url: "https://connect-encrypted-chat.lovable.app/app",
     androidScheme: "https",
     cleartext: false,
   },

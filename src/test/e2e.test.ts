@@ -26,7 +26,7 @@ describe("e2e", () => {
     // Carol joins later: Bob (not the sender) shares the key with her.
     store.cur = undefined;
     const carol = await unlockWithPassword("c", "pw-c");
-    pubs.c = carol.publicKey;
+    pubs["c"] = carol.publicKey;
     await expect(decryptMessage(carol, "c", "a", getPub, e.content, e.keys)).rejects.toThrow();
     const { raw } = await decryptMessage(bob2, "b", "a", getPub, e.content, e.keys);
     const keys2 = { ...e.keys, ...(await shareKey(bob2, "b", "a", raw, [{ id: "c", public_key: carol.publicKey }])) };

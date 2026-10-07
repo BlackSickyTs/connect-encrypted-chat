@@ -1,0 +1,11 @@
+REVOKE EXECUTE ON FUNCTION public.ensure_my_profile() FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.get_my_key_backup() FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.set_my_keys(text,text,text) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.my_conversations() FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.channel_member_ids(uuid) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.start_direct(uuid) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.create_group(text, uuid[]) FROM PUBLIC, anon;
+REVOKE EXECUTE ON FUNCTION public.ensure_user_row(uuid,text,jsonb) FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.handle_new_user() FROM PUBLIC, anon, authenticated;
+GRANT EXECUTE ON FUNCTION public.ensure_my_profile(), public.get_my_key_backup(), public.my_conversations() TO authenticated;
+GRANT EXECUTE ON FUNCTION public.set_my_keys(text,text,text), public.channel_member_ids(uuid), public.start_direct(uuid), public.create_group(text, uuid[]) TO authenticated;

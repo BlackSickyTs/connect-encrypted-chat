@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { unlockWithPassword } from "@/lib/e2e";
 
 export const Route = createFileRoute("/auth")({
   head: () => ({
@@ -41,9 +42,15 @@ function AuthPage() {
               data: { username: username || undefined, display_name: username || undefined },
             },
           });
+    if (res.error) { setBusy(false); toast.error(res.error.message); return; }
+    if (mode === "up" && !res.data.session) { setBusy(false); toast.success("Check your email to confirm your account."); return; }
+    try {
+      await supabase.rpc("ensure_my_profile" as never);
+      if (res.data.user) await unlockWithPassword(res.data.user.id, password);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Couldn't set up encryption");
+    }
     setBusy(false);
-    if (res.error) { toast.error(res.error.message); return; }
-    if (mode === "up" && !res.data.session) { toast.success("Check your email to confirm your account."); return; }
     nav({ to: "/app" });
   }
 

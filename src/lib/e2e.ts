@@ -128,12 +128,33 @@ export async function encryptMessage(me: Identity, myId: string, payload: Payloa
   return { content, keys };
 }
 
-export async function decryptMessage(me: Identity, myId: string, senderPub: string | null | undefined, content: string, keys: Record<string, string> | null): Promise<Payload> {
-  const wrapped = keys?.[myId];
-  if (!wrapped || !senderPub) throw new Error("no key");
-  const raw = await aesDecrypt(await pairKey(me, senderPub), wrapped);
+/**
+ * Decrypt a message. A key entry is either "packed" (wrapped by the sender) or
+ * "wrapperId:packed" (re-shared by another member who could already read it).
+ * Returns the payload plus the raw message key so it can be shared onward.
+ */
+export async function decryptMessage(me: Identity, myId: string, senderId: string, getPub: (uid: string) => Promise<string | null | undefined>, content: string, keys: Record<string, string> | null): Promise<{ payload: Payload; raw: Uint8Array<ArrayBuffer> }> {
+  const entry = keys?.[myId];
+  if (!entry) throw new Error("no key");
+  const i = entry.indexOf(":");
+  const wrapper = i > 0 ? entry.slice(0, i) : senderId;
+  const packed = i > 0 ? entry.slice(i + 1) : entry;
+  const pub = wrapper === myId ? me.publicKey : await getPub(wrapper);
+  if (!pub) throw new Error("no sender key");
+  const raw = await aesDecrypt(await pairKey(me, pub), packed);
   const k = await subtle().importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
-  return JSON.parse(dec.decode(await aesDecrypt(k, content)));
+  return { payload: JSON.parse(dec.decode(await aesDecrypt(k, content))), raw };
+}
+
+/** Wrap an already-known message key for members who are missing it. */
+export async function shareKey(me: Identity, myId: string, senderId: string, raw: Uint8Array<ArrayBuffer>, recipients: { id: string; public_key: string | null }[]) {
+  const out: Record<string, string> = {};
+  for (const r of recipients) {
+    if (!r.public_key) continue;
+    const packed = await aesEncrypt(await pairKey(me, r.public_key), raw);
+    out[r.id] = myId === senderId ? packed : `${myId}:${packed}`;
+  }
+  return out;
 }
 
 /** Encrypt a file with a fresh key; returns ciphertext blob and the key to put inside the encrypted message. */

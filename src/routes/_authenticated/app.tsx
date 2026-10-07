@@ -9,7 +9,8 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { Server as ServerIcon, User as UserIcon, ChevronRight } from "lucide-react";
+import { Server as ServerIcon, User as UserIcon, ChevronRight, Lock, ShieldCheck } from "lucide-react";
+import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
 
 export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
@@ -28,13 +29,14 @@ export const Route = createFileRoute("/_authenticated/app")({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
 
-type User = { id: string; username: string; display_name: string | null; avatar_url: string | null; about?: string | null };
+type User = { id: string; username: string; display_name: string | null; avatar_url: string | null; about?: string | null; public_key?: string | null };
 type Conv = { id: string; type: string; name: string | null; members: User[]; myStatus: string };
 type Server = { id: string; name: string; owner_id: string; invite_code: string | null };
 type Channel = { id: string; server_id: string; name: string; type: string; position: number };
 type Msg = {
   id: string; conversation_id: string | null; channel_id: string | null; sender_id: string; content: string | null;
   type: string; media_url: string | null; created_at: string; reply_to_id: string | null; edited_at: string | null;
+  encrypted?: boolean; keys?: Record<string, string> | null;
 };
 type Target = { kind: "conv"; id: string } | { kind: "channel"; id: string } | null;
 
@@ -53,6 +55,10 @@ function ChatApp() {
   const { user } = Route.useRouteContext();
   const me = user.id;
   const nav = useNavigate();
+  const [identity, setIdentity] = useState<Identity | null>(null);
+  const [needUnlock, setNeedUnlock] = useState(false);
+  const [find, setFind] = useState("");
+  useEffect(() => { loadIdentity(me).then((id) => (id ? setIdentity(id) : setNeedUnlock(true))); }, [me]);
   const [view, setView] = useState<"chats" | string>("chats"); // "chats" or server id
   const [convs, setConvs] = useState<Conv[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
@@ -63,14 +69,15 @@ function ChatApp() {
   const [dialog, setDialog] = useState<null | "dm" | "group" | "server" | "channel" | "profile">(null);
 
   async function loadUsers() {
-    const { data } = await db.from("users").select("id,username,display_name,avatar_url,about");
+    const { data } = await db.from("users").select("id,username,display_name,avatar_url,about,public_key");
     const map: Record<string, User> = {};
     (data ?? []).forEach((u: User) => (map[u.id] = u));
     setUsers(map);
   }
   async function loadConvs() {
-    const { data } = await db.from("conversations").select("id,type,name,conversation_participants(user_id,status)").order("created_at", { ascending: false });
-    setConvs((data ?? []).map((c: any) => ({ ...c, members: c.conversation_participants.map((p: any) => ({ id: p.user_id })), myStatus: c.conversation_participants.find((p: any) => p.user_id === me)?.status ?? "accepted" })));
+    const { data, error } = await db.rpc("my_conversations");
+    if (error) { toast.error(error.message); return; }
+    setConvs((data ?? []).map((c: any) => ({ id: c.id, type: c.type, name: c.name, members: (c.member_ids ?? []).map((id: string) => ({ id })), myStatus: "accepted" })));
   }
   async function loadServers() {
     const { data } = await db.from("servers").select("*").order("created_at");
@@ -82,8 +89,11 @@ function ChatApp() {
     return data as Channel[];
   }
   useEffect(() => {
-    loadUsers(); loadConvs(); loadServers();
+    db.rpc("ensure_my_profile").then(() => loadUsers());
+    loadConvs(); loadServers();
+    let t2: ReturnType<typeof setTimeout> | undefined;
     const ch = supabase.channel("me-" + me)
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => { clearTimeout(t2); t2 = setTimeout(loadConvs, 800); })
       .on("postgres_changes", { event: "*", schema: "public", table: "conversation_participants", filter: `user_id=eq.${me}` }, () => { loadConvs(); loadUsers(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `user_id=eq.${me}` }, () => loadServers())
       .subscribe();
@@ -110,6 +120,21 @@ function ChatApp() {
   const activeConv = target?.kind === "conv" ? convs.find((c) => c.id === target.id) : undefined;
   const activeChannel = target?.kind === "channel" ? channels.find((c) => c.id === target.id) : undefined;
   const isOwner = server?.owner_id === me;
+  const q = find.trim().toLowerCase();
+  const shownConvs = q ? listed.filter((c) => convTitle(c).toLowerCase().includes(q)) : listed;
+  const dmWith = new Set(convs.filter((c) => c.type === "direct").flatMap((c) => c.members.map((m) => m.id)));
+  const people = q ? Object.values(users).filter((u) => u.id !== me && (u.username + " " + (u.display_name ?? "")).toLowerCase().includes(q) && !shownConvs.some((c) => c.type === "direct" && c.members.some((m) => m.id === u.id))) : [];
+  void dmWith;
+  async function openDm(uid: string) {
+    const r = await db.rpc("start_direct", { _other: uid });
+    if (r.error) { toast.error(r.error.message); return; }
+    setFind(""); await loadConvs(); setView("chats"); setTab("chats"); setTarget({ kind: "conv", id: r.data });
+  }
+
+  if (!identity) {
+    return needUnlock ? <UnlockScreen me={me} email={user.email ?? ""} onDone={setIdentity} onSignOut={async () => { await supabase.auth.signOut(); nav({ to: "/auth" }); }} />
+      : <div className="flex h-[100dvh] items-center justify-center bg-background text-muted-foreground"><Lock className="mr-2 h-4 w-4" /> Unlocking your messages…</div>;
+  }
 
   return (
     <div className="flex h-[100dvh] overflow-hidden bg-background">
@@ -125,7 +150,7 @@ function ChatApp() {
         <RailBtn onClick={() => setDialog("server")} label="Add server"><Plus className="h-5 w-5" /></RailBtn>
         <div className="mt-auto flex flex-col items-center gap-2">
           <button onClick={() => setDialog("profile")} title="Profile"><Avatar name={uname(users[me])} url={users[me]?.avatar_url} size={40} /></button>
-          <RailBtn onClick={async () => { await supabase.auth.signOut(); nav({ to: "/auth" }); }} label="Sign out"><LogOut className="h-4 w-4" /></RailBtn>
+          <RailBtn onClick={async () => { forgetIdentity(me); await supabase.auth.signOut(); nav({ to: "/auth" }); }} label="Sign out"><LogOut className="h-4 w-4" /></RailBtn>
         </div>
       </nav>
 
@@ -157,6 +182,12 @@ function ChatApp() {
                 <Button size="icon" variant="ghost" onClick={() => setDialog("group")} title="New group"><Users className="h-4 w-4" /></Button>
               </div>
             </div>
+            <div className="px-3 pb-2 md:px-3">
+              <div className="relative">
+                <Search className="absolute left-3 top-3 h-4 w-4 text-muted-foreground" />
+                <Input value={find} onChange={(e) => setFind(e.target.value)} placeholder="Search chats or find people to DM" className="h-10 rounded-full bg-muted pl-9" />
+              </div>
+            </div>
             <div className="flex-1 overflow-y-auto px-2 pb-24 md:pb-2">
               {requests.length > 0 && (
                 <button onClick={() => setShowReq(!showReq)} className="mb-1 flex w-full items-center justify-between rounded-2xl bg-secondary px-4 py-3 text-sm font-medium">
@@ -164,8 +195,8 @@ function ChatApp() {
                   {!showReq && <span className="rounded-full bg-primary px-2 py-0.5 text-xs text-primary-foreground">{requests.length}</span>}
                 </button>
               )}
-              {listed.length === 0 && <p className="p-4 text-sm text-muted-foreground">No chats yet. Start one with the buttons above.</p>}
-              {listed.map((c) => {
+              {shownConvs.length === 0 && people.length === 0 && <p className="p-4 text-sm text-muted-foreground">{q ? "Nobody found with that name." : "No chats yet. Search for someone above to send them a message."}</p>}
+              {shownConvs.map((c) => {
                 const other = users[c.members.find((m) => m.id !== me)?.id ?? ""];
                 return (
                   <button key={c.id} onClick={() => setTarget({ kind: "conv", id: c.id })}
@@ -178,6 +209,18 @@ function ChatApp() {
                   </button>
                 );
               })}
+              {people.length > 0 && (
+                <>
+                  <div className="px-3 pb-1 pt-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground">People</div>
+                  {people.map((u) => (
+                    <button key={u.id} onClick={() => openDm(u.id)} className="flex w-full items-center gap-3 rounded-2xl p-3 text-left hover:bg-accent md:p-2.5">
+                      <Avatar name={uname(u)} url={u.avatar_url} size={48} />
+                      <div className="min-w-0 flex-1"><div className="truncate font-medium">{uname(u)}</div><div className="truncate text-xs text-muted-foreground">@{u.username}</div></div>
+                      <span className="rounded-full bg-primary px-3 py-1 text-xs font-medium text-primary-foreground">Message</span>
+                    </button>
+                  ))}
+                </>
+              )}
             </div>
           </>
         ) : server ? (
@@ -229,7 +272,8 @@ function ChatApp() {
       {/* Chat */}
       <main className={cn("min-w-0 flex-1 flex-col", target ? "flex" : "hidden md:flex")}>
         {target ? (
-          <ChatPane key={target.id} target={target} me={me} users={users}
+          <ChatPane key={target.id} target={target} me={me} users={users} identity={identity}
+            memberIds={activeConv?.members.map((m) => m.id) ?? []} onOpenDm={(uid) => openDm(uid)}
             title={activeConv ? convTitle(activeConv) : activeChannel?.name ?? ""}
             icon={activeChannel ? (activeChannel.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />) : null}
             readOnly={activeChannel?.type === "announcement" && !isOwner}
@@ -254,7 +298,8 @@ function ChatApp() {
       <UserPickerDialog open={dialog === "dm" || dialog === "group"} group={dialog === "group"} users={Object.values(users).filter((u) => u.id !== me)}
         onClose={() => setDialog(null)}
         onDone={async (ids, name) => {
-          const r = dialog === "group" ? await db.rpc("create_group", { _name: name, _members: ids }) : await db.rpc("start_direct", { _other: ids[0] });
+          if (dialog !== "group") { setDialog(null); await openDm(ids[0]); return; }
+          const r = await db.rpc("create_group", { _name: name, _members: ids });
           if (r.error) { toast.error(r.error.message); return; }
           setDialog(null); await loadConvs(); setView("chats"); setTarget({ kind: "conv", id: r.data });
         }} />
@@ -275,8 +320,8 @@ function RailBtn({ children, active, onClick, label }: { children: React.ReactNo
   );
 }
 
-function ChatPane({ target, me, users, title, icon, readOnly, pending, onRespond, onBack }: {
-  target: NonNullable<Target>; me: string; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void;
+function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, icon, readOnly, pending, onRespond, onBack }: {
+  target: NonNullable<Target>; me: string; identity: Identity; memberIds: string[]; onOpenDm: (uid: string) => void; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
@@ -288,6 +333,43 @@ function ChatPane({ target, me, users, title, icon, readOnly, pending, onRespond
   const bottom = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const col = target.kind === "conv" ? "conversation_id" : "channel_id";
+  const [plain, setPlain] = useState<Record<string, Payload | null>>({});
+  const [senderKeys, setSenderKeys] = useState<Record<string, string | null>>({});
+
+  // Decrypt any encrypted messages we haven't decrypted yet.
+  useEffect(() => {
+    let alive = true;
+    const todo = msgs.filter((m) => m.encrypted && !(m.id + (m.edited_at ?? "") in plain));
+    if (!todo.length) return;
+    (async () => {
+      const need = [...new Set(todo.map((m) => m.sender_id))].filter((id) => !(id in senderKeys) && !users[id]?.public_key);
+      let keys = senderKeys;
+      if (need.length) {
+        const { data } = await db.from("users").select("id,public_key").in("id", need);
+        keys = { ...senderKeys }; need.forEach((id) => (keys[id] = null));
+        (data ?? []).forEach((u: any) => (keys[u.id] = u.public_key));
+        if (alive) setSenderKeys(keys);
+      }
+      const out: Record<string, Payload | null> = {};
+      for (const m of todo) {
+        const pub = m.sender_id === me ? identity.publicKey : users[m.sender_id]?.public_key ?? keys[m.sender_id];
+        try { out[m.id + (m.edited_at ?? "")] = await decryptMessage(identity, me, pub, m.content ?? "", m.keys ?? null); }
+        catch { out[m.id + (m.edited_at ?? "")] = null; }
+      }
+      if (alive) setPlain((p) => ({ ...p, ...out }));
+    })();
+    return () => { alive = false; };
+  }, [msgs, users]);
+  const payloadOf = (m: Msg): Payload | null | undefined => (m.encrypted ? plain[m.id + (m.edited_at ?? "")] : { t: m.content ?? undefined });
+  const textOf = (m: Msg) => { const p = payloadOf(m); return p === undefined ? "…" : p === null ? null : p.t ?? ""; };
+
+  async function recipients(): Promise<{ id: string; public_key: string | null }[]> {
+    let ids = memberIds;
+    if (target.kind === "channel") { const r = await db.rpc("channel_member_ids", { _chid: target.id }); ids = r.data ?? []; }
+    if (!ids.length) return [];
+    const { data } = await db.from("users").select("id,public_key").in("id", ids);
+    return data ?? [];
+  }
 
   useEffect(() => {
     db.from("messages").select("*").eq(col, target.id).order("created_at").limit(500).then(({ data }: any) => setMsgs(data ?? []));
@@ -304,35 +386,46 @@ function ChatPane({ target, me, users, title, icon, readOnly, pending, onRespond
   }, [target.id]);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs.length]);
 
-  async function send(extra?: Partial<Msg>) {
+  async function send(extra?: { type: string; m: NonNullable<Payload["m"]> }) {
     const content = text.trim();
     if (!content && !extra) return;
+    const rec = await recipients();
     if (editing) {
-      const r = await db.from("messages").update({ content, edited_at: new Date().toISOString() }).eq("id", editing.id);
+      const old = payloadOf(editing) ?? {};
+      const e = await encryptMessage(identity, me, { ...old, t: content }, rec);
+      const r = await db.from("messages").update({ content: e.content, keys: e.keys, encrypted: true, edited_at: new Date().toISOString() }).eq("id", editing.id);
       if (r.error) { toast.error(r.error.message); return; }
       setEditing(null); setText(""); return;
     }
-    const r = await db.from("messages").insert({ [col]: target.id, sender_id: me, content: content || null, reply_to_id: reply?.id ?? null, ...extra }).select().single();
+    const payload: Payload = { ...(content ? { t: content } : {}), ...(extra ? { m: extra.m } : {}) };
+    const e = await encryptMessage(identity, me, payload, rec);
+    const r = await db.from("messages").insert({ [col]: target.id, sender_id: me, content: e.content, keys: e.keys, encrypted: true, type: extra?.type ?? "text", reply_to_id: reply?.id ?? null }).select().single();
     if (r.error) { toast.error(r.error.message); return; }
     setMsgs((cur) => (cur.some((m) => m.id === r.data.id) ? cur : [...cur, r.data]));
     setText(""); setReply(null);
   }
   async function upload(f: File) {
     const path = `${me}/${Date.now()}-${f.name.replace(/[^\w.-]/g, "_")}`;
-    const up = await supabase.storage.from("media").upload(path, f);
+    const { blob, key } = await encryptFile(f);
+    const up = await supabase.storage.from("media").upload(path + ".enc", blob, { contentType: "application/octet-stream" });
     if (up.error) { toast.error(up.error.message); return; }
-    const { data } = await supabase.storage.from("media").createSignedUrl(path, 60 * 60 * 24 * 365 * 5);
-    send({ type: f.type.startsWith("video") ? "video" : f.type.startsWith("image") ? "image" : "file", media_url: data?.signedUrl ?? null });
+    const { data } = await supabase.storage.from("media").createSignedUrl(path + ".enc", 60 * 60 * 24 * 365 * 5);
+    if (!data?.signedUrl) { toast.error("Upload failed"); return; }
+    send({ type: f.type.startsWith("video") ? "video" : f.type.startsWith("image") ? "image" : "file", m: { url: data.signedUrl, key, mime: f.type || "application/octet-stream", name: f.name } });
   }
 
-  const shown = useMemo(() => (q ? msgs.filter((m) => m.content?.toLowerCase().includes(q.toLowerCase())) : msgs), [msgs, q]);
+  const shown = useMemo(() => (q ? msgs.filter((m) => textOf(m)?.toLowerCase().includes(q.toLowerCase())) : msgs), [msgs, q, plain]);
   const byId = useMemo(() => Object.fromEntries(msgs.map((m) => [m.id, m])), [msgs]);
 
   return (
     <>
       <header className="flex min-h-16 items-center gap-2 border-b bg-panel/95 px-2 pt-[env(safe-area-inset-top)] backdrop-blur md:gap-3 md:bg-transparent md:px-4">
         <Button size="icon" variant="ghost" className="shrink-0 md:hidden" onClick={onBack}><ArrowLeft className="h-5 w-5" /></Button>
-        <span className="shrink-0">{icon}</span><h3 className="min-w-0 flex-1 truncate text-lg font-semibold md:text-base">{title}</h3>
+        <span className="shrink-0">{icon}</span>
+        <div className="min-w-0 flex-1">
+          <h3 className="truncate text-lg font-semibold md:text-base">{title}</h3>
+          <div className="flex items-center gap-1 text-[11px] text-muted-foreground"><ShieldCheck className="h-3 w-3" /> End-to-end encrypted</div>
+        </div>
         <Button size="icon" variant="ghost" className="shrink-0 md:hidden" onClick={() => setShowSearch((v) => !v)}><Search className="h-5 w-5" /></Button>
         <div className={cn("relative w-48 shrink-0", showSearch ? "absolute inset-x-2 top-[calc(env(safe-area-inset-top)+4.25rem)] z-10 w-auto" : "hidden md:block")}>
           <Search className="absolute left-2.5 top-2.5 h-4 w-4 text-muted-foreground" />
@@ -347,15 +440,17 @@ function ChatPane({ target, me, users, title, icon, readOnly, pending, onRespond
           const rep = m.reply_to_id ? byId[m.reply_to_id] : null;
           return (
             <div key={m.id} onClick={() => setSel(sel === m.id ? null : m.id)} className={cn("group flex gap-2", mine ? "flex-row-reverse" : "", head && "pt-3")}>
-              <div className="w-8">{head && !mine && <Avatar name={uname(users[m.sender_id])} url={users[m.sender_id]?.avatar_url} size={32} />}</div>
+              <div className="w-8">{head && !mine && <button title="Send a direct message" onClick={(e) => { e.stopPropagation(); if (target.kind === "channel" || memberIds.length > 2) onOpenDm(m.sender_id); }}><Avatar name={uname(users[m.sender_id])} url={users[m.sender_id]?.avatar_url} size={32} /></button>}</div>
               <div className={cn("flex max-w-[80%] flex-col md:max-w-[75%]", mine && "items-end")}>
                 {head && !mine && <span className="mb-0.5 text-xs font-medium text-muted-foreground">{uname(users[m.sender_id])}</span>}
                 <div className={cn("rounded-2xl px-3.5 py-2 text-sm", mine ? "bg-bubble-me text-bubble-me-foreground" : "bg-bubble-them")}>
-                  {rep && <div className="mb-1 border-l-2 border-current pl-2 text-xs opacity-60">{uname(users[rep.sender_id])}: {rep.content ?? "media"}</div>}
-                  {m.media_url && m.type === "image" && <img src={m.media_url} alt="" className="mb-1 max-h-72 rounded-xl" />}
-                  {m.media_url && m.type === "video" && <video src={m.media_url} controls className="mb-1 max-h-72 rounded-xl" />}
-                  {m.media_url && m.type === "file" && <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">Download file</a>}
-                  {m.content && <p className="whitespace-pre-wrap break-words">{m.content}</p>}
+                  {rep && <div className="mb-1 border-l-2 border-current pl-2 text-xs opacity-60">{uname(users[rep.sender_id])}: {textOf(rep) || "media"}</div>}
+                  {!m.encrypted && m.media_url && m.type === "image" && <img src={m.media_url} alt="" className="mb-1 max-h-72 rounded-xl" />}
+                  {!m.encrypted && m.media_url && m.type === "video" && <video src={m.media_url} controls className="mb-1 max-h-72 rounded-xl" />}
+                  {!m.encrypted && m.media_url && m.type === "file" && <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">Download file</a>}
+                  {m.encrypted && payloadOf(m)?.m && <EncMedia m={payloadOf(m)!.m!} kind={m.type} />}
+                  {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Can't decrypt this message on this device</p>
+                    : textOf(m) ? <p className="whitespace-pre-wrap break-words">{textOf(m)}</p> : null}
                   <span className="mt-0.5 block text-right text-[10px] opacity-50">
                     {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                   </span>
@@ -363,7 +458,7 @@ function ChatPane({ target, me, users, title, icon, readOnly, pending, onRespond
               </div>
               <div className={cn("flex items-center gap-1 transition-opacity md:opacity-0 md:group-hover:opacity-100", sel === m.id ? "opacity-100" : "hidden md:flex")}>
                 {!readOnly && <IconBtn onClick={() => setReply(m)}><Reply className="h-3.5 w-3.5" /></IconBtn>}
-                {mine && m.content && <IconBtn onClick={() => { setEditing(m); setText(m.content ?? ""); }}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
+                {mine && textOf(m) && <IconBtn onClick={() => { setEditing(m); setText(textOf(m) ?? ""); }}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
                 {mine && <IconBtn onClick={async () => { await db.from("messages").delete().eq("id", m.id); setMsgs((c) => c.filter((x) => x.id !== m.id)); }}><Trash2 className="h-3.5 w-3.5" /></IconBtn>}
               </div>
             </div>
@@ -491,5 +586,38 @@ function ProfileDialog({ open, me, onClose, onDone }: { open: boolean; me?: User
         <Button onClick={async () => { const r = await db.from("users").update({ display_name: dn, about, avatar_url: avatar || null }).eq("id", me?.id); if (r.error) { toast.error(r.error.message); return; } onDone(); }}>Save</Button>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function EncMedia({ m, kind }: { m: NonNullable<Payload["m"]>; kind: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [err, setErr] = useState(false);
+  useEffect(() => { decryptFileUrl(m.url, m.key, m.mime).then(setUrl, () => setErr(true)); }, [m.url]);
+  if (err) return <p className="text-xs italic opacity-60">Couldn't load attachment</p>;
+  if (!url) return <div className="mb-1 h-24 w-40 animate-pulse rounded-xl bg-muted" />;
+  if (kind === "image") return <img src={url} alt={m.name} className="mb-1 max-h-72 rounded-xl" />;
+  if (kind === "video") return <video src={url} controls className="mb-1 max-h-72 rounded-xl" />;
+  return <a href={url} download={m.name} className="underline">Download {m.name}</a>;
+}
+
+function UnlockScreen({ me, email, onDone, onSignOut }: { me: string; email: string; onDone: (id: Identity) => void; onSignOut: () => void }) {
+  const [pw, setPw] = useState(""); const [busy, setBusy] = useState(false);
+  return (
+    <main className="bg-grain flex min-h-[100dvh] items-center justify-center px-4">
+      <form className="w-full max-w-sm space-y-4 rounded-3xl border bg-card/80 p-8 backdrop-blur" onSubmit={async (e) => {
+        e.preventDefault(); setBusy(true);
+        const check = await supabase.auth.signInWithPassword({ email, password: pw });
+        if (check.error) { setBusy(false); toast.error("Wrong password"); return; }
+        try { onDone(await unlockWithPassword(me, pw)); } catch (err) { toast.error(err instanceof Error ? err.message : "Unlock failed"); }
+        setBusy(false);
+      }}>
+        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground"><Lock className="h-5 w-5" /></div>
+        <h1 className="text-2xl font-bold">Unlock your messages</h1>
+        <p className="text-sm text-muted-foreground">Your chats are end-to-end encrypted. Enter your password to unlock them on this device.</p>
+        <Input type="password" required placeholder="Password" value={pw} onChange={(e) => setPw(e.target.value)} />
+        <Button disabled={busy} className="w-full rounded-full">{busy ? "Unlocking…" : "Unlock"}</Button>
+        <button type="button" onClick={onSignOut} className="w-full text-sm text-muted-foreground hover:text-foreground">Sign out</button>
+      </form>
+    </main>
   );
 }

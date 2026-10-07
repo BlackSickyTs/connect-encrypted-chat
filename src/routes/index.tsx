@@ -1,4 +1,6 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { useEffect } from "react";
+import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
 
 export const Route = createFileRoute("/")({
@@ -16,6 +18,8 @@ export const Route = createFileRoute("/")({
 });
 
 function Index() {
+  const nav = useNavigate();
+  useEffect(() => { supabase.auth.getSession().then(({ data }) => { if (data.session) nav({ to: "/app", replace: true }); }); }, [nav]);
   return (
     <main className="bg-grain flex min-h-screen flex-col items-center justify-center px-6 text-center">
       <div className="mb-8 flex h-14 w-14 items-center justify-center rounded-2xl bg-primary font-display text-2xl font-bold text-primary-foreground">O</div>

@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  Hash, Megaphone, MessageCircle, Plus, Send, Users, LogOut, ImagePlus, Search, Copy, Trash2, Pencil, Reply, X, ArrowLeft,
+  Hash, Megaphone, MessageCircle, Plus, Send, Users, LogOut, ImagePlus, Search, Copy, Trash2, Pencil, Reply, X, ArrowLeft, CheckCheck,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -39,6 +39,7 @@ type Msg = {
   encrypted?: boolean; keys?: Record<string, string> | null;
 };
 type Target = { kind: "conv"; id: string } | { kind: "channel"; id: string } | null;
+type Receipt = { message_id: string; user_id: string; read_at: string };
 
 function Avatar({ name, url, size = 40 }: { name: string; url?: string | null | undefined; size?: number }) {
   return url ? (
@@ -63,6 +64,8 @@ function ChatApp() {
   const [convs, setConvs] = useState<Conv[]>([]);
   const [servers, setServers] = useState<Server[]>([]);
   const [channels, setChannels] = useState<Channel[]>([]);
+  const [channelServers, setChannelServers] = useState<Record<string, string>>({});
+  const [unread, setUnread] = useState<Record<string, number>>({});
   const [users, setUsers] = useState<Record<string, User>>({});
   const [target, setTarget] = useState<Target>(null);
   const [tab, setTab] = useState<"chats" | "servers">("chats");
@@ -82,6 +85,12 @@ function ChatApp() {
   async function loadServers() {
     const { data } = await db.from("servers").select("*").order("created_at");
     setServers(data ?? []);
+    const { data: channelRows } = await db.from("channels").select("id,server_id");
+    setChannelServers(Object.fromEntries((channelRows ?? []).map((channel: Pick<Channel, "id" | "server_id">) => [channel.id, channel.server_id])));
+  }
+  async function loadUnread() {
+    const { data } = await db.rpc("my_unread_counts");
+    setUnread(Object.fromEntries((data ?? []).map((row: { target_type: string; target_id: string; unread_count: number }) => [`${row.target_type}:${row.target_id}`, Number(row.unread_count)])));
   }
   async function loadChannels(sid: string) {
     const { data } = await db.from("channels").select("*").eq("server_id", sid).order("position");
@@ -90,14 +99,15 @@ function ChatApp() {
   }
   useEffect(() => {
     db.rpc("ensure_my_profile").then(() => loadUsers());
-    loadConvs(); loadServers();
+    loadConvs(); loadServers(); loadUnread();
     let t2: ReturnType<typeof setTimeout> | undefined;
     const ch = supabase.channel("me-" + me)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => { clearTimeout(t2); t2 = setTimeout(loadConvs, 800); })
+      .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => { clearTimeout(t2); t2 = setTimeout(() => { loadConvs(); loadUnread(); }, 800); })
+      .on("postgres_changes", { event: "*", schema: "public", table: "message_receipts" }, () => loadUnread())
       .on("postgres_changes", { event: "*", schema: "public", table: "conversation_participants", filter: `user_id=eq.${me}` }, () => { loadConvs(); loadUsers(); })
       .on("postgres_changes", { event: "*", schema: "public", table: "server_members", filter: `user_id=eq.${me}` }, () => loadServers())
       .subscribe();
-    const onFocus = () => { loadConvs(); loadServers(); };
+    const onFocus = () => { loadConvs(); loadServers(); loadUnread(); };
     window.addEventListener("focus", onFocus);
     const t = setInterval(onFocus, 20000);
     return () => { supabase.removeChannel(ch); window.removeEventListener("focus", onFocus); clearInterval(t); };
@@ -123,6 +133,10 @@ function ChatApp() {
   const q = find.trim().toLowerCase();
   const shownConvs = q ? listed.filter((c) => convTitle(c).toLowerCase().includes(q)) : listed;
   const people = q ? Object.values(users).filter((u) => u.id !== me && (u.username + " " + (u.display_name ?? "")).toLowerCase().includes(q) && !shownConvs.some((c) => c.type === "direct" && c.members.some((m) => m.id === u.id))) : [];
+  const serverUnread = (serverId: string) => Object.entries(unread).reduce((total, [key, count]) => {
+    const channelId = key.startsWith("channel:") ? key.slice(8) : "";
+    return total + (channelServers[channelId] === serverId ? count : 0);
+  }, 0);
   async function openDm(uid: string) {
     const r = await db.rpc("start_direct", { _other: uid });
     if (r.error) { toast.error(r.error.message); return; }
@@ -141,7 +155,7 @@ function ChatApp() {
         <RailBtn active={view === "chats"} onClick={() => setView("chats")} label="Chats"><MessageCircle className="h-5 w-5" /></RailBtn>
         <div className="my-1 h-px w-8 bg-border" />
         {servers.map((s) => (
-          <RailBtn key={s.id} active={view === s.id} onClick={() => setView(s.id)} label={s.name}>
+          <RailBtn key={s.id} active={view === s.id} onClick={() => setView(s.id)} label={s.name} badge={serverUnread(s.id)}>
             <span className="font-display text-sm font-bold">{s.name.slice(0, 2).toUpperCase()}</span>
           </RailBtn>
         ))}
@@ -166,6 +180,7 @@ function ChatApp() {
                 <button key={sv.id} onClick={() => setView(sv.id)} className="flex w-full items-center gap-3 rounded-2xl p-3 text-left active:bg-accent">
                   <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-secondary font-display font-bold">{sv.name.slice(0, 2).toUpperCase()}</div>
                   <span className="min-w-0 flex-1 truncate font-medium">{sv.name}</span>
+                  <UnreadBadge count={serverUnread(sv.id)} />
                   <ChevronRight className="h-4 w-4 text-muted-foreground" />
                 </button>
               ))}
@@ -200,10 +215,11 @@ function ChatApp() {
                   <button key={c.id} onClick={() => setTarget({ kind: "conv", id: c.id })}
                     className={cn("flex w-full items-center gap-3 rounded-2xl p-3 text-left transition-colors hover:bg-accent active:bg-accent md:p-2.5", target?.id === c.id && "bg-accent")}>
                     {c.type === "group" ? <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-secondary"><Users className="h-4 w-4" /></div> : <Avatar name={convTitle(c)} url={other?.avatar_url} size={48} />}
-                    <div className="min-w-0">
+                    <div className="min-w-0 flex-1">
                       <div className="truncate font-medium">{convTitle(c)}</div>
                       <div className="truncate text-xs text-muted-foreground">{c.type === "group" ? `${c.members.length} members` : "@" + (other?.username ?? "")}</div>
                     </div>
+                    <UnreadBadge count={unread[`conv:${c.id}`] ?? 0} />
                   </button>
                 );
               })}
@@ -241,7 +257,8 @@ function ChatApp() {
               {channels.map((ch) => (
                 <button key={ch.id} onClick={() => setTarget({ kind: "channel", id: ch.id })}
                   className={cn("flex w-full items-center gap-2 rounded-xl px-3 py-3 text-base md:rounded-lg md:px-2 md:py-1.5 md:text-sm text-muted-foreground hover:bg-accent hover:text-foreground", target?.id === ch.id && "bg-accent text-foreground")}>
-                  {ch.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />} {ch.name}
+                   {ch.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />} <span className="min-w-0 flex-1 truncate">{ch.name}</span>
+                   <UnreadBadge count={unread[`channel:${ch.id}`] ?? 0} />
                 </button>
               ))}
               <div className="mt-4 px-2">
@@ -276,6 +293,7 @@ function ChatApp() {
             icon={activeChannel ? (activeChannel.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />) : null}
             readOnly={activeChannel?.type === "announcement" && !isOwner}
             pending={activeConv?.myStatus === "pending"}
+             onRead={loadUnread}
             onRespond={async (ok) => {
               const q = db.from("conversation_participants");
               const r = ok ? await q.update({ status: "accepted" }).eq("conversation_id", target.id).eq("user_id", me)
@@ -308,18 +326,24 @@ function ChatApp() {
   );
 }
 
-function RailBtn({ children, active, onClick, label }: { children: React.ReactNode; active?: boolean; onClick: () => void; label: string }) {
+function RailBtn({ children, active, onClick, label, badge = 0 }: { children: React.ReactNode; active?: boolean; onClick: () => void; label: string; badge?: number }) {
   return (
     <button title={label} onClick={onClick}
-      className={cn("flex h-12 w-12 items-center justify-center rounded-3xl bg-secondary text-secondary-foreground transition-all hover:rounded-2xl hover:bg-primary hover:text-primary-foreground",
+      className={cn("relative flex h-12 w-12 items-center justify-center rounded-3xl bg-secondary text-secondary-foreground transition-all hover:rounded-2xl hover:bg-primary hover:text-primary-foreground",
         active && "rounded-2xl bg-primary text-primary-foreground")}>
       {children}
+      {badge > 0 && <span className="absolute -right-1 -top-1 flex min-h-5 min-w-5 items-center justify-center rounded-full border-2 border-rail bg-destructive px-1 text-[10px] font-bold text-destructive-foreground">{badge > 99 ? "99+" : badge}</span>}
     </button>
   );
 }
 
-function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, icon, readOnly, pending, onRespond, onBack }: {
-  target: NonNullable<Target>; me: string; identity: Identity; memberIds: string[]; onOpenDm: (uid: string) => void; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void;
+function UnreadBadge({ count }: { count: number }) {
+  if (count < 1) return null;
+  return <span className="flex min-h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">{count > 99 ? "99+" : count}</span>;
+}
+
+function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, icon, readOnly, pending, onRespond, onBack, onRead }: {
+  target: NonNullable<Target>; me: string; identity: Identity; memberIds: string[]; onOpenDm: (uid: string) => void; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void; onRead: () => void;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
@@ -333,6 +357,8 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
   const col = target.kind === "conv" ? "conversation_id" : "channel_id";
   const [plain, setPlain] = useState<Record<string, Payload | null>>({});
   const [senderKeys, setSenderKeys] = useState<Record<string, string | null>>({});
+  const [receipts, setReceipts] = useState<Receipt[]>([]);
+  const [expectedReaderIds, setExpectedReaderIds] = useState<string[]>(memberIds.filter((id) => id !== me));
 
   // Decrypt any encrypted messages we haven't decrypted yet, then pass the
   // message key on to chat members who set up encryption after it was sent.
@@ -374,11 +400,31 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
     if (target.kind === "channel") { const r = await db.rpc("channel_member_ids", { _chid: target.id }); ids = r.data ?? []; }
     if (!ids.length) return [];
     const { data } = await db.from("users").select("id,public_key").in("id", ids);
-    return data ?? [];
+    const rows = data ?? [];
+    setExpectedReaderIds(rows.map((row: { id: string }) => row.id).filter((id: string) => id !== me));
+    return rows;
+  }
+
+  async function loadReceipts(messageIds: string[]) {
+    if (!messageIds.length) { setReceipts([]); return; }
+    const { data } = await db.from("message_receipts").select("message_id,user_id,read_at").in("message_id", messageIds);
+    setReceipts(data ?? []);
+  }
+
+  async function markVisibleMessagesRead() {
+    if (document.visibilityState !== "visible") return;
+    const result = await db.rpc("mark_chat_read", { _kind: target.kind, _target_id: target.id });
+    if (!result.error) onRead();
   }
 
   useEffect(() => {
-    db.from("messages").select("*").eq(col, target.id).order("created_at").limit(500).then(({ data }: any) => setMsgs(data ?? []));
+    db.from("messages").select("*").eq(col, target.id).order("created_at").limit(500).then(({ data }: any) => {
+      const rows = data ?? [];
+      setMsgs(rows);
+      loadReceipts(rows.map((message: Msg) => message.id));
+      markVisibleMessagesRead();
+    });
+    recipients();
     const ch = supabase.channel("m-" + target.id)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `${col}=eq.${target.id}` }, (p: any) => {
         setMsgs((cur) => {
@@ -387,10 +433,20 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
           if (p.eventType === "DELETE") return cur.filter((m) => m.id !== p.old.id);
           return cur;
         });
-      }).subscribe();
-    return () => { supabase.removeChannel(ch); };
+      })
+      .on("postgres_changes", { event: "*", schema: "public", table: "message_receipts" }, () => loadReceipts(msgs.map((message) => message.id)))
+      .subscribe();
+    const onVisible = () => markVisibleMessagesRead();
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => { supabase.removeChannel(ch); document.removeEventListener("visibilitychange", onVisible); window.removeEventListener("focus", onVisible); };
   }, [target.id]);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: "smooth" }); }, [msgs.length]);
+  useEffect(() => {
+    if (!msgs.length) return;
+    loadReceipts(msgs.map((message) => message.id));
+    if (msgs.some((message) => message.sender_id !== me)) markVisibleMessagesRead();
+  }, [msgs.length]);
 
   async function send(extra?: { type: string; m: NonNullable<Payload["m"]> }) {
     const content = text.trim();
@@ -457,8 +513,10 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
                   {m.encrypted && payloadOf(m)?.m && <EncMedia m={payloadOf(m)!.m!} kind={m.type} />}
                   {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Waiting for the key — it unlocks once the sender opens this chat</p>
                     : textOf(m) ? <p className="whitespace-pre-wrap break-words">{textOf(m)}</p> : null}
-                  <span className="mt-0.5 block text-right text-[10px] opacity-50">
-                    {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                   <span className="mt-0.5 flex items-center justify-end gap-1 text-right text-[10px] opacity-60">
+                     {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
+                     {mine && <CheckCheck aria-label={expectedReaderIds.length > 0 && expectedReaderIds.every((id) => receipts.some((receipt) => receipt.message_id === m.id && receipt.user_id === id)) ? "Read" : "Delivered"}
+                       className={cn("h-3.5 w-3.5", expectedReaderIds.length > 0 && expectedReaderIds.every((id) => receipts.some((receipt) => receipt.message_id === m.id && receipt.user_id === id)) ? "text-primary opacity-100" : "text-muted-foreground")} />}
                   </span>
                 </div>
               </div>

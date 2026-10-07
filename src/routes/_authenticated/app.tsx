@@ -296,7 +296,7 @@ function ChatApp() {
       <UserPickerDialog open={dialog === "dm" || dialog === "group"} group={dialog === "group"} users={Object.values(users).filter((u) => u.id !== me)}
         onClose={() => setDialog(null)}
         onDone={async (ids, name) => {
-          if (dialog !== "group") { setDialog(null); await openDm(ids[0]); return; }
+          if (dialog !== "group") { setDialog(null); if (ids[0]) await openDm(ids[0]); return; }
           const r = await db.rpc("create_group", { _name: name, _members: ids });
           if (r.error) { toast.error(r.error.message); return; }
           setDialog(null); await loadConvs(); setView("chats"); setTarget({ kind: "conv", id: r.data });
@@ -358,7 +358,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
     })();
     return () => { alive = false; };
   }, [msgs, users]);
-  const payloadOf = (m: Msg): Payload | null | undefined => (m.encrypted ? plain[m.id + (m.edited_at ?? "")] : { t: m.content ?? undefined });
+  const payloadOf = (m: Msg): Payload | null | undefined => (m.encrypted ? plain[m.id + (m.edited_at ?? "")] : (m.content ? { t: m.content } : {}));
   const textOf = (m: Msg) => { const p = payloadOf(m); return p === undefined ? "…" : p === null ? null : p.t ?? ""; };
 
   async function recipients(): Promise<{ id: string; public_key: string | null }[]> {

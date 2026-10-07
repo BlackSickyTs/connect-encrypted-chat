@@ -10,7 +10,7 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { Server as ServerIcon, User as UserIcon, ChevronRight, Lock, ShieldCheck } from "lucide-react";
-import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
+import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, shareKey, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
 
 export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
@@ -334,31 +334,39 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
   const [plain, setPlain] = useState<Record<string, Payload | null>>({});
   const [senderKeys, setSenderKeys] = useState<Record<string, string | null>>({});
 
-  // Decrypt any encrypted messages we haven't decrypted yet.
+  // Decrypt any encrypted messages we haven't decrypted yet, then pass the
+  // message key on to chat members who set up encryption after it was sent.
+  const ck = (m: Msg) => m.id + (m.edited_at ?? "") + "#" + Object.keys(m.keys ?? {}).length;
   useEffect(() => {
     let alive = true;
-    const todo = msgs.filter((m) => m.encrypted && !(m.id + (m.edited_at ?? "") in plain));
+    const todo = msgs.filter((m) => m.encrypted && !(ck(m) in plain));
     if (!todo.length) return;
     (async () => {
-      const need = [...new Set(todo.map((m) => m.sender_id))].filter((id) => !(id in senderKeys) && !users[id]?.public_key);
-      let keys = senderKeys;
-      if (need.length) {
-        const { data } = await db.from("users").select("id,public_key").in("id", need);
-        keys = { ...senderKeys }; need.forEach((id) => (keys[id] = null));
-        (data ?? []).forEach((u: any) => (keys[u.id] = u.public_key));
-        if (alive) setSenderKeys(keys);
-      }
+      const pubs: Record<string, string | null> = { ...senderKeys };
+      const getPub = async (uid: string) => {
+        if (users[uid]?.public_key) return users[uid].public_key;
+        if (!(uid in pubs)) { const { data } = await db.from("users").select("public_key").eq("id", uid).maybeSingle(); pubs[uid] = data?.public_key ?? null; }
+        return pubs[uid];
+      };
+      let rec: { id: string; public_key: string | null }[] | null = null;
       const out: Record<string, Payload | null> = {};
       for (const m of todo) {
-        const pub = m.sender_id === me ? identity.publicKey : users[m.sender_id]?.public_key ?? keys[m.sender_id];
-        try { out[m.id + (m.edited_at ?? "")] = await decryptMessage(identity, me, pub, m.content ?? "", m.keys ?? null); }
-        catch { out[m.id + (m.edited_at ?? "")] = null; }
+        try {
+          const { payload, raw } = await decryptMessage(identity, me, m.sender_id, getPub, m.content ?? "", m.keys ?? null);
+          out[ck(m)] = payload;
+          rec ??= await recipients();
+          const missing = rec.filter((r) => r.public_key && !(m.keys ?? {})[r.id]);
+          if (missing.length) {
+            const add = await shareKey(identity, me, m.sender_id, raw, missing);
+            db.rpc("add_message_keys", { _mid: m.id, _keys: add });
+          }
+        } catch { out[ck(m)] = null; }
       }
-      if (alive) setPlain((p) => ({ ...p, ...out }));
+      if (alive) { setSenderKeys(pubs); setPlain((p) => ({ ...p, ...out })); }
     })();
     return () => { alive = false; };
   }, [msgs, users]);
-  const payloadOf = (m: Msg): Payload | null | undefined => (m.encrypted ? plain[m.id + (m.edited_at ?? "")] : (m.content ? { t: m.content } : {}));
+  const payloadOf = (m: Msg): Payload | null | undefined => (m.encrypted ? plain[ck(m)] : (m.content ? { t: m.content } : {}));
   const textOf = (m: Msg) => { const p = payloadOf(m); return p === undefined ? "…" : p === null ? null : p.t ?? ""; };
 
   async function recipients(): Promise<{ id: string; public_key: string | null }[]> {
@@ -447,7 +455,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
                   {!m.encrypted && m.media_url && m.type === "video" && <video src={m.media_url} controls className="mb-1 max-h-72 rounded-xl" />}
                   {!m.encrypted && m.media_url && m.type === "file" && <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">Download file</a>}
                   {m.encrypted && payloadOf(m)?.m && <EncMedia m={payloadOf(m)!.m!} kind={m.type} />}
-                  {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Can't decrypt this message on this device</p>
+                  {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Waiting for the key — it unlocks once the sender opens this chat</p>
                     : textOf(m) ? <p className="whitespace-pre-wrap break-words">{textOf(m)}</p> : null}
                   <span className="mt-0.5 block text-right text-[10px] opacity-50">
                     {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}

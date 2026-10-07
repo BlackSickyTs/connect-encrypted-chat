@@ -119,7 +119,9 @@ export type Database = {
           conversation_id: string | null
           created_at: string
           edited_at: string | null
+          encrypted: boolean
           id: string
+          keys: Json | null
           media_url: string | null
           reply_to_id: string | null
           sender_id: string
@@ -132,7 +134,9 @@ export type Database = {
           conversation_id?: string | null
           created_at?: string
           edited_at?: string | null
+          encrypted?: boolean
           id?: string
+          keys?: Json | null
           media_url?: string | null
           reply_to_id?: string | null
           sender_id: string
@@ -145,7 +149,9 @@ export type Database = {
           conversation_id?: string | null
           created_at?: string
           edited_at?: string | null
+          encrypted?: boolean
           id?: string
+          keys?: Json | null
           media_url?: string | null
           reply_to_id?: string | null
           sender_id?: string
@@ -268,8 +274,11 @@ export type Database = {
           display_name: string | null
           email: string
           id: string
+          key_backup: string | null
+          key_salt: string | null
           last_seen: string | null
           password_hash: string | null
+          public_key: string | null
           updated_at: string
           username: string
         }
@@ -280,8 +289,11 @@ export type Database = {
           display_name?: string | null
           email: string
           id?: string
+          key_backup?: string | null
+          key_salt?: string | null
           last_seen?: string | null
           password_hash?: string | null
+          public_key?: string | null
           updated_at?: string
           username: string
         }
@@ -292,8 +304,11 @@ export type Database = {
           display_name?: string | null
           email?: string
           id?: string
+          key_backup?: string | null
+          key_salt?: string | null
           last_seen?: string | null
           password_hash?: string | null
+          public_key?: string | null
           updated_at?: string
           username?: string
         }
@@ -305,15 +320,44 @@ export type Database = {
     }
     Functions: {
       can_access_channel: { Args: { _chid: string }; Returns: boolean }
+      channel_member_ids: { Args: { _chid: string }; Returns: string[] }
       create_group: {
         Args: { _members: string[]; _name: string }
         Returns: string
       }
       create_server: { Args: { _name: string }; Returns: string }
+      ensure_my_profile: { Args: never; Returns: undefined }
+      ensure_user_row: {
+        Args: { _email: string; _id: string; _meta: Json }
+        Returns: undefined
+      }
+      get_my_key_backup: {
+        Args: never
+        Returns: {
+          key_backup: string
+          key_salt: string
+          public_key: string
+        }[]
+      }
       is_conv_member: { Args: { _cid: string }; Returns: boolean }
       is_server_admin: { Args: { _sid: string }; Returns: boolean }
       is_server_member: { Args: { _sid: string }; Returns: boolean }
       join_server: { Args: { _code: string }; Returns: string }
+      my_conversations: {
+        Args: never
+        Returns: {
+          created_at: string
+          id: string
+          last_at: string
+          member_ids: string[]
+          name: string
+          type: string
+        }[]
+      }
+      set_my_keys: {
+        Args: { _backup: string; _public_key: string; _salt: string }
+        Returns: undefined
+      }
       start_direct: { Args: { _other: string }; Returns: string }
     }
     Enums: {

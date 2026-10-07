@@ -319,6 +319,10 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
+      add_message_keys: {
+        Args: { _keys: Json; _mid: string }
+        Returns: undefined
+      }
       can_access_channel: { Args: { _chid: string }; Returns: boolean }
       channel_member_ids: { Args: { _chid: string }; Returns: string[] }
       create_group: {

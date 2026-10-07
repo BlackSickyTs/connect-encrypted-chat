@@ -112,6 +112,48 @@ export type Database = {
         }
         Relationships: []
       }
+      message_receipts: {
+        Row: {
+          created_at: string
+          id: string
+          message_id: string
+          read_at: string
+          updated_at: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          message_id: string
+          read_at?: string
+          updated_at?: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          message_id?: string
+          read_at?: string
+          updated_at?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "message_receipts_message_id_fkey"
+            columns: ["message_id"]
+            isOneToOne: false
+            referencedRelation: "messages"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "message_receipts_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       messages: {
         Row: {
           channel_id: string | null
@@ -347,6 +389,10 @@ export type Database = {
       is_server_admin: { Args: { _sid: string }; Returns: boolean }
       is_server_member: { Args: { _sid: string }; Returns: boolean }
       join_server: { Args: { _code: string }; Returns: string }
+      mark_chat_read: {
+        Args: { _kind: string; _target_id: string }
+        Returns: undefined
+      }
       my_conversations: {
         Args: never
         Returns: {
@@ -356,6 +402,14 @@ export type Database = {
           member_ids: string[]
           name: string
           type: string
+        }[]
+      }
+      my_unread_counts: {
+        Args: never
+        Returns: {
+          target_id: string
+          target_type: string
+          unread_count: number
         }[]
       }
       set_my_keys: {

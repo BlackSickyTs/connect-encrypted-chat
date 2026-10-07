@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -27,6 +27,7 @@ function AuthPage() {
   const [password, setPassword] = useState("");
   const [username, setUsername] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => { supabase.auth.getSession().then(({ data }) => { if (data.session) nav({ to: "/app", replace: true }); }); }, [nav]);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();

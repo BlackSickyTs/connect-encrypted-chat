@@ -11,7 +11,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/u
 import { cn } from "@/lib/utils";
 import { Server as ServerIcon, User as UserIcon, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import { Avatar, DecoratedAvatar, ProfileCardDialog, ProfileSettingsDialog, InstallAppButton, USER_COLUMNS, uname, type User } from "@/components/profile";
-import { LinkPreviewCard, Linkified, firstLink } from "@/components/link-preview";
+import { LinkPreviewCard, Linkified, linksIn } from "@/components/link-preview";
 import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, shareKey, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
 
 export const Route = createFileRoute("/_authenticated/app")({
@@ -522,7 +522,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
                   {!m.encrypted && m.media_url && m.type === "file" && <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">Download file</a>}
                   {m.encrypted && payloadOf(m)?.m && <EncMedia m={payloadOf(m)!.m!} kind={m.type} />}
                   {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Waiting for the key — it unlocks once the sender opens this chat</p>
-                    : textOf(m) ? <><p className="whitespace-pre-wrap break-words"><Linkified text={textOf(m)!} /></p>{firstLink(textOf(m)!) && <LinkPreviewCard url={firstLink(textOf(m)!)!} />}</> : null}
+                    : textOf(m) ? <><p className="whitespace-pre-wrap break-words"><Linkified text={textOf(m)!} /></p>{linksIn(textOf(m)!).map((u) => <LinkPreviewCard key={u} url={u} />)}</> : null}
                    <span className="mt-0.5 flex items-center justify-end gap-1 text-right text-[10px] opacity-60">
                      {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                      {mine && (() => {

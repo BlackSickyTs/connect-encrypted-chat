@@ -3,12 +3,10 @@ import { getLinkPreview, type LinkPreview } from "@/lib/link-preview.functions";
 
 const URL_RE = /https?:\/\/[^\s<>"']+|(?<![@\w.])(?:[a-z0-9-]+\.)+(?:com|net|org|io|dev|app|cloud|gg|co|me|xyz|ai|tv|uk|de|in)(?:\/[^\s<>"']*)?/gi;
 
-/** First link in a message, normalised to https. */
-export function firstLink(text: string): string | null {
-  const m = text.match(URL_RE)?.[0];
-  if (!m) return null;
-  const clean = m.replace(/[),.!?]+$/, "");
-  return /^https?:\/\//i.test(clean) ? clean : `https://${clean}`;
+/** Links in a message (max 3), normalised to https. */
+export function linksIn(text: string): string[] {
+  const out = (text.match(URL_RE) ?? []).map((m) => { const c = m.replace(/[),.!?]+$/, ""); return /^https?:\/\//i.test(c) ? c : `https://${c}`; });
+  return [...new Set(out)].slice(0, 3);
 }
 
 /** Message text with links made clickable. */

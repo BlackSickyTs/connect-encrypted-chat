@@ -93,12 +93,12 @@ export function ProfileCardDialog({ user, me, blocked, mutedUser, onClose, onMes
   const self = user.id === me;
   async function toggleBlock() {
     const r = blocked ? await db.from("user_blocks").delete().eq("blocker_id", me).eq("blocked_id", user!.id) : await db.from("user_blocks").insert({ blocker_id: me, blocked_id: user!.id });
-    if (r.error) return toast.error(r.error.message);
+    if (r.error) { toast.error(r.error.message); return; }
     toast.success(blocked ? "Unblocked" : `${uname(user!)} is blocked`); onChanged();
   }
   async function toggleMute() {
     const r = mutedUser ? await db.from("user_mutes").delete().eq("user_id", me).eq("target_type", "user").eq("target_id", user!.id) : await db.from("user_mutes").insert({ user_id: me, target_type: "user", target_id: user!.id });
-    if (r.error) return toast.error(r.error.message);
+    if (r.error) { toast.error(r.error.message); return; }
     toast.success(mutedUser ? "Unmuted" : "Muted"); onChanged();
   }
   return (
@@ -140,7 +140,7 @@ export function ProfileSettingsDialog({ open, me, users, blocks, mutes, onClose,
     const { id, username, public_key, ...rest } = d!; void username; void public_key;
     const r = await db.from("users").update({ ...rest, display_name: rest.display_name || null }).eq("id", id);
     setBusy(false);
-    if (r.error) return toast.error(r.error.message);
+    if (r.error) { toast.error(r.error.message); return; }
     toast.success("Profile saved"); onSaved();
   }
   const Pick = ({ active, onClick, children, label }: { active: boolean; onClick: () => void; children: ReactNode; label: string }) => (

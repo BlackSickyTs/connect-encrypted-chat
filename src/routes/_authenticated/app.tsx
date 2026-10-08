@@ -10,6 +10,8 @@ import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { Server as ServerIcon, User as UserIcon, ChevronRight, Lock, ShieldCheck } from "lucide-react";
+import { Avatar, DecoratedAvatar, ProfileCardDialog, ProfileSettingsDialog, InstallAppButton, USER_COLUMNS, uname, type User } from "@/components/profile";
+import { LinkPreviewCard, Linkified, firstLink } from "@/components/link-preview";
 import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, shareKey, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
 
 export const Route = createFileRoute("/_authenticated/app")({
@@ -29,7 +31,6 @@ export const Route = createFileRoute("/_authenticated/app")({
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const db = supabase as any;
 
-type User = { id: string; username: string; display_name: string | null; avatar_url: string | null; about?: string | null; public_key?: string | null };
 type Conv = { id: string; type: string; name: string | null; members: User[]; myStatus: string };
 type Server = { id: string; name: string; owner_id: string; invite_code: string | null };
 type Channel = { id: string; server_id: string; name: string; type: string; position: number };
@@ -41,16 +42,6 @@ type Msg = {
 type Target = { kind: "conv"; id: string } | { kind: "channel"; id: string } | null;
 type Receipt = { message_id: string; user_id: string; read_at: string };
 
-function Avatar({ name, url, size = 40 }: { name: string; url?: string | null | undefined; size?: number }) {
-  return url ? (
-    <img src={url} alt={name} className="shrink-0 rounded-full object-cover" style={{ width: size, height: size }} />
-  ) : (
-    <div className="flex shrink-0 items-center justify-center rounded-full bg-accent font-semibold text-accent-foreground" style={{ width: size, height: size, fontSize: size * 0.4 }}>
-      {name.slice(0, 1).toUpperCase()}
-    </div>
-  );
-}
-const uname = (u?: User) => u?.display_name || u?.username || "Unknown";
 
 function ChatApp() {
   const { user } = Route.useRouteContext();
@@ -71,8 +62,15 @@ function ChatApp() {
   const [tab, setTab] = useState<"chats" | "servers">("chats");
   const [dialog, setDialog] = useState<null | "dm" | "group" | "server" | "channel" | "profile">(null);
 
+  const [profileId, setProfileId] = useState<string | null>(null);
+  const [blocks, setBlocks] = useState<string[]>([]);
+  const [mutes, setMutes] = useState<{ target_type: string; target_id: string }[]>([]);
+  async function loadSafety() {
+    const [b, m] = await Promise.all([db.from("user_blocks").select("blocked_id").eq("blocker_id", me), db.from("user_mutes").select("target_type,target_id").eq("user_id", me)]);
+    setBlocks((b.data ?? []).map((x: { blocked_id: string }) => x.blocked_id)); setMutes(m.data ?? []);
+  }
   async function loadUsers() {
-    const { data } = await db.from("users").select("id,username,display_name,avatar_url,about,public_key");
+    const { data } = await db.from("users").select(USER_COLUMNS);
     const map: Record<string, User> = {};
     (data ?? []).forEach((u: User) => (map[u.id] = u));
     setUsers(map);
@@ -99,7 +97,7 @@ function ChatApp() {
   }
   useEffect(() => {
     db.rpc("ensure_my_profile").then(() => loadUsers());
-    loadConvs(); loadServers(); loadUnread();
+    loadConvs(); loadServers(); loadUnread(); loadSafety();
     let t2: ReturnType<typeof setTimeout> | undefined;
     const ch = supabase.channel("me-" + me)
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, () => { clearTimeout(t2); t2 = setTimeout(() => { loadConvs(); loadUnread(); }, 800); })
@@ -161,7 +159,8 @@ function ChatApp() {
         ))}
         <RailBtn onClick={() => setDialog("server")} label="Add server"><Plus className="h-5 w-5" /></RailBtn>
         <div className="mt-auto flex flex-col items-center gap-2">
-          <button onClick={() => setDialog("profile")} title="Profile"><Avatar name={uname(users[me])} url={users[me]?.avatar_url} size={40} /></button>
+          <InstallAppButton compact />
+          <button onClick={() => setProfileId(me)} title="Profile"><DecoratedAvatar user={users[me]} size={40} /></button>
           <RailBtn onClick={async () => { forgetIdentity(me); await supabase.auth.signOut(); nav({ to: "/auth" }); }} label="Sign out"><LogOut className="h-4 w-4" /></RailBtn>
         </div>
       </nav>
@@ -275,7 +274,7 @@ function ChatApp() {
         {!target && view === "chats" && (
           <div className="fixed inset-x-0 bottom-0 z-20 grid grid-cols-3 border-t bg-rail/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden">
             {([["chats", "Chats", MessageCircle], ["servers", "Servers", ServerIcon], ["me", "Profile", UserIcon]] as const).map(([k, label, Icon]) => (
-              <button key={k} onClick={() => (k === "me" ? setDialog("profile") : setTab(k))}
+              <button key={k} onClick={() => (k === "me" ? setProfileId(me) : setTab(k))}
                 className={cn("flex flex-col items-center gap-1 py-2.5 text-[11px] font-medium text-muted-foreground", tab === k && "text-foreground")}>
                 <Icon className="h-6 w-6" />{label}
               </button>
@@ -288,7 +287,7 @@ function ChatApp() {
       <main className={cn("min-w-0 flex-1 flex-col", target ? "flex" : "hidden md:flex")}>
         {target ? (
           <ChatPane key={target.id} target={target} me={me} users={users} identity={identity}
-            memberIds={activeConv?.members.map((m) => m.id) ?? []} onOpenDm={(uid) => openDm(uid)}
+            memberIds={activeConv?.members.map((m) => m.id) ?? []} onOpenDm={(uid) => openDm(uid)} onOpenProfile={setProfileId}
             title={activeConv ? convTitle(activeConv) : activeChannel?.name ?? ""}
             icon={activeChannel ? (activeChannel.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />) : null}
             readOnly={activeChannel?.type === "announcement" && !isOwner}
@@ -321,7 +320,12 @@ function ChatApp() {
         }} />
       <ServerDialog open={dialog === "server"} onClose={() => setDialog(null)} onDone={async (sid) => { setDialog(null); await loadServers(); setView(sid); }} />
       <ChannelDialog open={dialog === "channel"} serverId={view} onClose={() => setDialog(null)} onDone={() => { setDialog(null); loadChannels(view); }} />
-      <ProfileDialog open={dialog === "profile"} me={users[me]} onClose={() => setDialog(null)} onDone={() => { setDialog(null); loadUsers(); }} />
+      <ProfileCardDialog user={profileId ? users[profileId] ?? null : null} me={me} blocked={!!profileId && blocks.includes(profileId)}
+        mutedUser={!!profileId && mutes.some((m) => m.target_type === "user" && m.target_id === profileId)}
+        onClose={() => setProfileId(null)} onMessage={(id) => { setProfileId(null); openDm(id); }}
+        onEdit={() => { setProfileId(null); setDialog("profile"); }} onChanged={loadSafety} />
+      <ProfileSettingsDialog open={dialog === "profile"} me={users[me]} users={users} blocks={blocks} mutes={mutes}
+        onClose={() => setDialog(null)} onSaved={() => { setDialog(null); loadUsers(); }} onChanged={loadSafety} />
     </div>
   );
 }
@@ -342,8 +346,8 @@ function UnreadBadge({ count }: { count: number }) {
   return <span className="flex min-h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">{count > 99 ? "99+" : count}</span>;
 }
 
-function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, icon, readOnly, pending, onRespond, onBack, onRead }: {
-  target: NonNullable<Target>; me: string; identity: Identity; memberIds: string[]; onOpenDm: (uid: string) => void; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void; onRead: () => void;
+function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProfile, title, icon, readOnly, pending, onRespond, onBack, onRead }: {
+  target: NonNullable<Target>; me: string; identity: Identity; memberIds: string[]; onOpenDm: (uid: string) => void; onOpenProfile: (uid: string) => void; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void; onRead: () => void;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [text, setText] = useState("");
@@ -508,9 +512,9 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
           const rep = m.reply_to_id ? byId[m.reply_to_id] : null;
           return (
             <div key={m.id} onClick={() => setSel(sel === m.id ? null : m.id)} className={cn("group flex gap-2", mine ? "flex-row-reverse" : "", head && "pt-3")}>
-              <div className="w-8">{head && !mine && <button title="Send a direct message" onClick={(e) => { e.stopPropagation(); if (target.kind === "channel" || memberIds.length > 2) onOpenDm(m.sender_id); }}><Avatar name={uname(users[m.sender_id])} url={users[m.sender_id]?.avatar_url} size={32} /></button>}</div>
+              <div className="w-8">{head && !mine && <button title="View profile" onClick={(e) => { e.stopPropagation(); onOpenProfile(m.sender_id); }}><DecoratedAvatar user={users[m.sender_id]} size={32} /></button>}</div>
               <div className={cn("flex max-w-[80%] flex-col md:max-w-[75%]", mine && "items-end")}>
-                {head && !mine && <span className="mb-0.5 text-xs font-medium text-muted-foreground">{uname(users[m.sender_id])}</span>}
+                {head && !mine && <button onClick={(e) => { e.stopPropagation(); onOpenProfile(m.sender_id); }} className="mb-0.5 text-left text-xs font-medium text-muted-foreground hover:underline" style={users[m.sender_id]?.accent_color ? { color: users[m.sender_id]!.accent_color! } : undefined}>{uname(users[m.sender_id])}</button>}
                 <div className={cn("rounded-2xl px-3.5 py-2 text-sm", mine ? "bg-bubble-me text-bubble-me-foreground" : "bg-bubble-them")}>
                   {rep && <div className="mb-1 border-l-2 border-current pl-2 text-xs opacity-60">{uname(users[rep.sender_id])}: {textOf(rep) || "media"}</div>}
                   {!m.encrypted && m.media_url && m.type === "image" && <img src={m.media_url} alt="" className="mb-1 max-h-72 rounded-xl" />}
@@ -518,7 +522,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, title, ico
                   {!m.encrypted && m.media_url && m.type === "file" && <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">Download file</a>}
                   {m.encrypted && payloadOf(m)?.m && <EncMedia m={payloadOf(m)!.m!} kind={m.type} />}
                   {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Waiting for the key — it unlocks once the sender opens this chat</p>
-                    : textOf(m) ? <p className="whitespace-pre-wrap break-words">{textOf(m)}</p> : null}
+                    : textOf(m) ? <><p className="whitespace-pre-wrap break-words"><Linkified text={textOf(m)!} /></p>{firstLink(textOf(m)!) && <LinkPreviewCard url={firstLink(textOf(m)!)!} />}</> : null}
                    <span className="mt-0.5 flex items-center justify-end gap-1 text-right text-[10px] opacity-60">
                      {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
                      {mine && (() => {
@@ -632,32 +636,6 @@ function ChannelDialog({ open, serverId, onClose, onDone }: { open: boolean; ser
           {["text", "announcement"].map((t) => <Button key={t} variant={type === t ? "default" : "secondary"} size="sm" onClick={() => setType(t)}>{t === "text" ? "Text" : "Announcement"}</Button>)}
         </div>
         <Button disabled={!name} onClick={async () => { const r = await db.from("channels").insert({ server_id: serverId, name, type, position: 99 }); if (r.error) { toast.error(r.error.message); return; } setName(""); onDone(); }}>Create</Button>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function ProfileDialog({ open, me, onClose, onDone }: { open: boolean; me?: User | undefined; onClose: () => void; onDone: () => void }) {
-  const [dn, setDn] = useState(""); const [about, setAbout] = useState(""); const [avatar, setAvatar] = useState("");
-  useEffect(() => { if (open && me) { setDn(me.display_name ?? ""); setAbout(me.about ?? ""); setAvatar(me.avatar_url ?? ""); } }, [open, me]);
-  return (
-    <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
-      <DialogContent>
-        <DialogHeader><DialogTitle>Your profile</DialogTitle></DialogHeader>
-        <div className="flex items-center gap-3"><Avatar name={dn || "?"} url={avatar} size={56} /><span className="text-sm text-muted-foreground">@{me?.username}</span></div>
-        <Input placeholder="Display name" value={dn} onChange={(e) => setDn(e.target.value)} />
-        <Input placeholder="About" value={about} onChange={(e) => setAbout(e.target.value)} />
-        <label className="cursor-pointer text-sm text-muted-foreground hover:text-foreground">
-          Change photo
-          <input type="file" accept="image/*" hidden onChange={async (e) => {
-            const f = e.target.files?.[0]; if (!f || !me) return;
-            const path = `${me.id}/avatar-${Date.now()}`;
-            const up = await supabase.storage.from("media").upload(path, f); if (up.error) { toast.error(up.error.message); return; }
-            const { data } = await supabase.storage.from("media").createSignedUrl(path, 60 * 60 * 24 * 365 * 5);
-            setAvatar(data?.signedUrl ?? "");
-          }} />
-        </label>
-        <Button onClick={async () => { const r = await db.from("users").update({ display_name: dn, about, avatar_url: avatar || null }).eq("id", me?.id); if (r.error) { toast.error(r.error.message); return; } onDone(); }}>Save</Button>
       </DialogContent>
     </Dialog>
   );

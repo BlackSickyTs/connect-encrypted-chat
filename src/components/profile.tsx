@@ -8,7 +8,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
-import { BANNER_PRESETS, DECORATIONS, EFFECTS, NAMEPLATES, findDecoration, findEffect, findNameplate } from "@/lib/cosmetics";
+import { BANNER_PRESETS, DECORATIONS, EFFECTS, NAMEPLATES, PROFILE_BUNDLES, findDecoration, findEffect, findNameplate } from "@/lib/cosmetics";
+import mythicFrame from "@/assets/mythic-frame.jpg";
 import { fileTooLarge } from "@/lib/limits";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -50,6 +51,14 @@ export function EffectLayer({ id }: { id?: string | null | undefined }) {
   const fx = findEffect(id);
   const bits = useMemo(() => Array.from({ length: 16 }, (_, i) => ({ left: (i * 61) % 100, delay: (i * 0.37) % 4, dur: 3 + ((i * 7) % 4), size: 10 + ((i * 5) % 10) })), []);
   if (!fx) return null;
+  if (["runes", "dragon", "veil"].includes(fx.kind)) return (
+    <div aria-hidden="true" className={`fx fx-mythic fx-${fx.kind}`} style={vars(fx.colors)}>
+      <img src={mythicFrame} alt="" loading="lazy" width={1024} height={1024} className="mythic-texture" />
+      <div className="mythic-etching" />
+      <div className="mythic-sigil"><span /><span /><span /></div>
+      {bits.slice(0, 10).map((b, i) => <i key={i} className="mythic-mote" style={{ left: `${b.left}%`, animationDelay: `${b.delay}s`, animationDuration: `${b.dur + 3}s` }} />)}
+    </div>
+  );
   if (!fx.glyph) return <div className={`fx fx-${fx.kind}`} style={vars(fx.colors)} />;
   return (
     <div className={`fx fx-${fx.kind}`}>
@@ -71,7 +80,7 @@ export function ProfileView({ user, actions }: { user: User; actions?: ReactNode
     <div className="relative overflow-hidden rounded-2xl border bg-card" style={user.accent_color ? { borderColor: user.accent_color, boxShadow: `0 0 0 1px ${user.accent_color}` } : undefined}>
       <EffectLayer id={user.profile_effect} />
       <div className="h-28" style={bannerStyle(user)} />
-      <div className="relative px-4 pb-4">
+      <div className="relative z-[2] px-4 pb-4">
         <div className="-mt-10 mb-2 inline-flex rounded-full border-4 border-card bg-card">
           <DecoratedAvatar user={user} size={76} />
         </div>
@@ -144,10 +153,10 @@ export function ProfileSettingsDialog({ open, me, users, blocks, mutes, onClose,
     toast.success("Profile saved"); onSaved();
   }
   const Pick = ({ active, onClick, children, label }: { active: boolean; onClick: () => void; children: ReactNode; label: string }) => (
-    <button onClick={onClick} className={cn("relative flex flex-col items-center gap-2 rounded-xl border p-3 text-xs transition-all hover:bg-accent active:scale-95", active && "border-primary bg-accent")}>
+    <Button type="button" variant="ghost" aria-pressed={active} onClick={onClick} className={cn("relative h-auto min-w-0 flex-col gap-2 whitespace-normal rounded-lg border p-3 text-xs transition-all hover:bg-accent active:scale-95", active && "border-primary bg-accent")}>
       {children}<span className="truncate">{label}</span>
       {active && <Check className="absolute right-1.5 top-1.5 h-3.5 w-3.5" />}
-    </button>
+    </Button>
   );
   return (
     <Dialog open={open} onOpenChange={(o) => !o && onClose()}>
@@ -155,8 +164,9 @@ export function ProfileSettingsDialog({ open, me, users, blocks, mutes, onClose,
         <DialogHeader><DialogTitle>Profile settings</DialogTitle></DialogHeader>
         <div className="grid gap-6 md:grid-cols-[1fr_300px]">
           <Tabs defaultValue="profile">
-            <TabsList className="flex w-full flex-wrap">
+              <TabsList className="flex h-auto w-full flex-wrap">
               <TabsTrigger value="profile">Profile</TabsTrigger>
+               <TabsTrigger value="bundles">Bundles</TabsTrigger>
               <TabsTrigger value="deco">Avatar</TabsTrigger>
               <TabsTrigger value="fx">Effects</TabsTrigger>
               <TabsTrigger value="plate">Nameplate</TabsTrigger>
@@ -186,6 +196,16 @@ export function ProfileSettingsDialog({ open, me, users, blocks, mutes, onClose,
                 <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">Accent color</span>
                 <input type="color" value={d.accent_color ?? "#3b82f6"} onChange={(e) => set({ accent_color: e.target.value })} className="h-9 w-14 cursor-pointer rounded-lg border bg-transparent" />
                 {d.accent_color && <button className="text-xs text-muted-foreground underline" onClick={() => set({ accent_color: null })}>Clear</button>}
+              </div>
+            </TabsContent>
+            <TabsContent value="bundles">
+              <div className="grid grid-cols-2 gap-2">
+                {PROFILE_BUNDLES.map((bundle) => <Pick key={bundle.effect} label={bundle.name} active={d.profile_effect === bundle.effect && d.avatar_decoration === bundle.decoration && d.nameplate === bundle.nameplate} onClick={() => set({ profile_effect: bundle.effect, avatar_decoration: bundle.decoration, nameplate: bundle.nameplate })}>
+                  <div className="relative flex h-32 w-full items-center justify-center overflow-hidden rounded-lg bg-muted">
+                    <EffectLayer id={bundle.effect} />
+                    <div className="relative z-[2] flex flex-col items-center gap-4"><DecoratedAvatar user={d} decoration={bundle.decoration} size={38} /><Nameplate id={bundle.nameplate} className="max-w-full truncate px-2 py-1">{uname(d)}</Nameplate></div>
+                  </div>
+                </Pick>)}
               </div>
             </TabsContent>
             <TabsContent value="deco">

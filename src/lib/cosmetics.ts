@@ -1,10 +1,16 @@
 // Prebuilt profile cosmetics. All are pure CSS animations (no downloads).
-export type Decoration = { id: string; name: string; kind: "spin" | "pulse" | "dash" | "orbit"; colors: string[] };
-export type Nameplate = { id: string; name: string; kind: "shimmer" | "wave" | "glow"; colors: string[] };
-export type Effect = { id: string; name: string; kind: "fall" | "rise" | "twinkle" | "aurora" | "scan"; glyph?: string | undefined; colors: string[] };
+export type Decoration = { id: string; name: string; kind: "spin" | "pulse" | "dash" | "orbit" | "crest"; colors: string[] };
+export type Nameplate = { id: string; name: string; kind: "shimmer" | "wave" | "glow" | "etched"; colors: string[] };
+export type Effect = { id: string; name: string; kind: "fall" | "rise" | "twinkle" | "aurora" | "scan" | "runes" | "dragon" | "veil"; glyph?: string | undefined; colors: string[] };
 
 const d = (id: string, name: string, kind: Decoration["kind"], ...colors: string[]): Decoration => ({ id, name, kind, colors });
 export const DECORATIONS: Decoration[] = [
+  d("dragon-crest", "Dragon Crest", "crest", "#fbbf24", "#ef4444"),
+  d("frost-crest", "Frostguard", "crest", "#a5f3fc", "#38bdf8"),
+  d("witch-crest", "Witchwood", "crest", "#6ee7b7", "#14b8a6"),
+  d("moon-crest", "Moonwarden", "crest", "#ddd6fe", "#a78bfa"),
+  d("blood-crest", "Blood Knight", "crest", "#fda4af", "#dc2626"),
+  d("sun-crest", "Sun Paladin", "crest", "#fef08a", "#f59e0b"),
   d("neon-ring", "Neon Ring", "spin", "#22d3ee", "#a855f7"),
   d("sunfire", "Sunfire", "spin", "#f97316", "#facc15"),
   d("toxic", "Toxic", "spin", "#84cc16", "#14b8a6"),
@@ -29,6 +35,12 @@ export const DECORATIONS: Decoration[] = [
 
 const n = (id: string, name: string, kind: Nameplate["kind"], ...colors: string[]): Nameplate => ({ id, name, kind, colors });
 export const NAMEPLATES: Nameplate[] = [
+  n("dragon-forged", "Dragonforged", "etched", "#fbbf24", "#ef4444"),
+  n("frost-etched", "Frozen Sigil", "etched", "#a5f3fc", "#38bdf8"),
+  n("witch-etched", "Ancient Grove", "etched", "#6ee7b7", "#14b8a6"),
+  n("moon-etched", "Lunar Relic", "etched", "#ddd6fe", "#a78bfa"),
+  n("blood-etched", "Crimson Oath", "etched", "#fda4af", "#dc2626"),
+  n("sun-etched", "Gilded Oath", "etched", "#fef08a", "#f59e0b"),
   n("aurora", "Aurora", "shimmer", "#22d3ee", "#a855f7", "#22c55e"),
   n("sunset", "Sunset", "shimmer", "#f97316", "#ec4899", "#8b5cf6"),
   n("ocean", "Ocean", "shimmer", "#0ea5e9", "#1e3a8a", "#06b6d4"),
@@ -53,6 +65,12 @@ export const NAMEPLATES: Nameplate[] = [
 
 const e = (id: string, name: string, kind: Effect["kind"], glyph: string | undefined, ...colors: string[]): Effect => ({ id, name, kind, glyph, colors });
 export const EFFECTS: Effect[] = [
+  e("dragonfire", "Dragonfire", "dragon", undefined, "#fbbf24", "#ef4444", "#fb923c"),
+  e("frostbound", "Frostbound", "runes", undefined, "#a5f3fc", "#38bdf8", "#e0f2fe"),
+  e("witchwood", "Witchwood", "veil", undefined, "#6ee7b7", "#14b8a6", "#a3e635"),
+  e("moonwarden", "Moonwarden", "runes", undefined, "#ddd6fe", "#a78bfa", "#93c5fd"),
+  e("blood-oath", "Blood Oath", "dragon", undefined, "#fda4af", "#dc2626", "#f43f5e"),
+  e("sun-paladin", "Sun Paladin", "veil", undefined, "#fef08a", "#f59e0b", "#fbbf24"),
   e("snowfall", "Snowfall", "fall", "❄", "#e0f2fe"),
   e("sakura-fall", "Sakura Petals", "fall", "✿", "#f9a8d4"),
   e("rain", "Midnight Rain", "fall", "│", "#60a5fa"),
@@ -84,3 +102,12 @@ export const BANNER_PRESETS = [
 export const findDecoration = (id?: string | null) => DECORATIONS.find((x) => x.id === id);
 export const findNameplate = (id?: string | null) => NAMEPLATES.find((x) => x.id === id);
 export const findEffect = (id?: string | null) => EFFECTS.find((x) => x.id === id);
+
+export const PROFILE_BUNDLES = [
+  { name: "Dragonfire", effect: "dragonfire", decoration: "dragon-crest", nameplate: "dragon-forged" },
+  { name: "Frostbound", effect: "frostbound", decoration: "frost-crest", nameplate: "frost-etched" },
+  { name: "Witchwood", effect: "witchwood", decoration: "witch-crest", nameplate: "witch-etched" },
+  { name: "Moonwarden", effect: "moonwarden", decoration: "moon-crest", nameplate: "moon-etched" },
+  { name: "Blood Oath", effect: "blood-oath", decoration: "blood-crest", nameplate: "blood-etched" },
+  { name: "Sun Paladin", effect: "sun-paladin", decoration: "sun-crest", nameplate: "sun-etched" },
+];

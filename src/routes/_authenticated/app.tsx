@@ -498,7 +498,7 @@ export function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onO
       content: null, media_url: null, created_at: new Date().toISOString(), edited_at: null,
       reply_to_id: reply?.id ?? null, encrypted: true,
       type: attachment ? attachment.type.startsWith("image/") ? "image" : attachment.type.startsWith("video/") ? "video" : "file" : "text",
-      local: { payload: content ? { t: content } : {}, file: attachment ?? undefined, status: "sending" },
+      local: { payload: content ? { t: content } : {}, ...(attachment ? { file: attachment } : {}), status: "sending" },
     };
     setMsgs((current) => [...current, draft]);
     setText(""); setReply(null); setAttachment(null);
@@ -622,7 +622,7 @@ export function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onO
              <span className="min-w-0 truncate text-xs">{attachment.name}</span>
              <Button type="button" variant="ghost" size="icon" aria-label="Remove attachment" className="absolute right-1 top-1 h-7 w-7" onClick={() => setAttachment(null)}><X className="h-4 w-4" /></Button>
            </div>}
-           <form onSubmit={(e) => { e.preventDefault(); void send(); }} onPaste={(e) => { if (editing) return; const images = clipboardImages(e.clipboardData.items); if (!images.length) return; e.preventDefault(); attach(images[0]); }} className="flex items-center gap-2">
+           <form onSubmit={(e) => { e.preventDefault(); void send(); }} onPaste={(e) => { if (editing) return; const image = clipboardImages(e.clipboardData.items)[0]; if (!image) return; e.preventDefault(); attach(image); }} className="flex items-center gap-2">
              <input ref={fileRef} type="file" hidden accept="image/*,video/*,.pdf,.doc,.docx,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) attach(f); e.target.value = ""; }} />
              <Button type="button" size="icon" variant="ghost" disabled={!!editing} aria-label="Attach file" onClick={() => fileRef.current?.click()}><ImagePlus className="h-5 w-5" /></Button>
              <Input aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Message ${title}`} className="h-11 rounded-full bg-muted text-base md:text-sm" />

@@ -153,7 +153,7 @@ export function ProfileSettingsDialog({ open, me, users, blocks, mutes, onClose,
     toast.success("Profile saved"); onSaved();
   }
   const Pick = ({ active, onClick, children, label }: { active: boolean; onClick: () => void; children: ReactNode; label: string }) => (
-    <Button type="button" variant="ghost" aria-pressed={active} onClick={onClick} className={cn("relative h-auto min-w-0 flex-col gap-2 whitespace-normal rounded-lg border p-3 text-xs transition-all hover:bg-accent active:scale-95", active && "border-primary bg-accent")}>
+    <Button type="button" variant="ghost" aria-label={label} aria-pressed={active} onClick={onClick} className={cn("relative h-auto min-w-0 flex-col gap-2 whitespace-normal rounded-lg border p-3 text-xs transition-all hover:bg-accent active:scale-95", active && "border-primary bg-accent")}>
       {children}<span className="truncate">{label}</span>
       {active && <Check className="absolute right-1.5 top-1.5 h-3.5 w-3.5" />}
     </Button>

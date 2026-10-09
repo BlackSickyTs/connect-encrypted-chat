@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  Hash, Megaphone, MessageCircle, Plus, Send, Users, LogOut, ImagePlus, Search, Copy, Trash2, Pencil, Reply, X, ArrowLeft, CheckCheck,
+  Hash, Megaphone, MessageCircle, Plus, Send, Users, LogOut, ImagePlus, Search, Copy, Trash2, Pencil, Reply, X, ArrowLeft, CheckCheck, LoaderCircle, RotateCcw,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,8 @@ import { Server as ServerIcon, User as UserIcon, ChevronRight, Lock, ShieldCheck
 import { Avatar, DecoratedAvatar, ProfileCardDialog, ProfileSettingsDialog, InstallAppButton, USER_COLUMNS, uname, type User } from "@/components/profile";
 import { LinkPreviewCard, Linkified, linksIn } from "@/components/link-preview";
 import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, shareKey, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
+import { fileTooLarge } from "@/lib/limits";
+import { clipboardImages } from "@/lib/clipboard";
 
 export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
@@ -38,6 +40,7 @@ type Msg = {
   id: string; conversation_id: string | null; channel_id: string | null; sender_id: string; content: string | null;
   type: string; media_url: string | null; created_at: string; reply_to_id: string | null; edited_at: string | null;
   encrypted?: boolean; keys?: Record<string, string> | null;
+  local?: { payload: Payload; file?: File; status: "sending" | "failed"; error?: string };
 };
 type Target = { kind: "conv"; id: string } | { kind: "channel"; id: string } | null;
 type Receipt = { message_id: string; user_id: string; read_at: string };
@@ -346,7 +349,7 @@ function UnreadBadge({ count }: { count: number }) {
   return <span className="flex min-h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-primary px-1.5 text-[10px] font-bold text-primary-foreground">{count > 99 ? "99+" : count}</span>;
 }
 
-function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProfile, title, icon, readOnly, pending, onRespond, onBack, onRead }: {
+export function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProfile, title, icon, readOnly, pending, onRespond, onBack, onRead }: {
   target: NonNullable<Target>; me: string; identity: Identity; memberIds: string[]; onOpenDm: (uid: string) => void; onOpenProfile: (uid: string) => void; users: Record<string, User>; title: string; icon: React.ReactNode; readOnly: boolean; pending: boolean; onRespond: (ok: boolean) => void; onBack: () => void; onRead: () => void;
 }) {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -358,6 +361,20 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
   const [sel, setSel] = useState<string | null>(null);
   const bottom = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const [attachment, setAttachment] = useState<File | null>(null);
+  const [attachmentUrl, setAttachmentUrl] = useState<string | null>(null);
+  const inFlight = useRef(new Set<string>());
+  useEffect(() => {
+    if (!attachment || !attachment.type.startsWith("image/")) { setAttachmentUrl(null); return; }
+    const url = URL.createObjectURL(attachment);
+    setAttachmentUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [attachment]);
+  function attach(file: File) {
+    const error = fileTooLarge(file);
+    if (error) { toast.error(error); return; }
+    setAttachment(file);
+  }
   const col = target.kind === "conv" ? "conversation_id" : "channel_id";
   const [plain, setPlain] = useState<Record<string, Payload | null>>({});
   const [senderKeys, setSenderKeys] = useState<Record<string, string | null>>({});
@@ -369,7 +386,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
   const ck = (m: Msg) => m.id + (m.edited_at ?? "") + "#" + Object.keys(m.keys ?? {}).length;
   useEffect(() => {
     let alive = true;
-    const todo = msgs.filter((m) => m.encrypted && !(ck(m) in plain));
+    const todo = msgs.filter((m) => !m.local && m.encrypted && !(ck(m) in plain));
     if (!todo.length) return;
     (async () => {
       const pubs: Record<string, string | null> = { ...senderKeys };
@@ -396,7 +413,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
     })();
     return () => { alive = false; };
   }, [msgs, users]);
-  const payloadOf = (m: Msg): Payload | null | undefined => (m.encrypted ? plain[ck(m)] : (m.content ? { t: m.content } : {}));
+  const payloadOf = (m: Msg): Payload | null | undefined => m.local?.payload ?? (m.encrypted ? plain[ck(m)] : (m.content ? { t: m.content } : {}));
   const textOf = (m: Msg) => { const p = payloadOf(m); return p === undefined ? "…" : p === null ? null : p.t ?? ""; };
 
   async function recipients(): Promise<{ id: string; public_key: string | null }[]> {
@@ -424,7 +441,7 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
   useEffect(() => {
     db.from("messages").select("*").eq(col, target.id).order("created_at").limit(500).then(({ data }: any) => {
       const rows = data ?? [];
-      setMsgs(rows);
+      setMsgs((current) => [...rows, ...current.filter((m) => m.local && !rows.some((row: Msg) => row.id === m.id))]);
       loadReceipts(rows.map((message: Msg) => message.id));
       markVisibleMessagesRead();
     });
@@ -432,7 +449,11 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
     const ch = supabase.channel("m-" + target.id)
       .on("postgres_changes", { event: "*", schema: "public", table: "messages", filter: `${col}=eq.${target.id}` }, (p: any) => {
         setMsgs((cur) => {
-          if (p.eventType === "INSERT") return cur.some((m) => m.id === p.new.id) ? cur : [...cur, p.new];
+           if (p.eventType === "INSERT") {
+             const existing = cur.find((m) => m.id === p.new.id);
+             if (existing?.local) setPlain((cache) => ({ ...cache, [ck(p.new)]: existing.local?.payload ?? {} }));
+             return existing ? cur.map((m) => m.id === p.new.id ? p.new : m) : [...cur, p.new];
+           }
           if (p.eventType === "UPDATE") return cur.map((m) => (m.id === p.new.id ? p.new : m));
           if (p.eventType === "DELETE") return cur.filter((m) => m.id !== p.old.id);
           return cur;
@@ -458,32 +479,61 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
     if (msgs.some((message) => message.sender_id !== me)) markVisibleMessagesRead();
   }, [msgs.length]);
 
-  async function send(extra?: { type: string; m: NonNullable<Payload["m"]> }) {
+  async function send() {
     const content = text.trim();
-    if (!content && !extra) return;
-    const rec = await recipients();
+    if (!content && !attachment) return;
     if (editing) {
-      const old = payloadOf(editing) ?? {};
-      const e = await encryptMessage(identity, me, { ...old, t: content }, rec);
-      const r = await db.from("messages").update({ content: e.content, keys: e.keys, encrypted: true, edited_at: new Date().toISOString() }).eq("id", editing.id);
-      if (r.error) { toast.error(r.error.message); return; }
-      setEditing(null); setText(""); return;
+      try {
+        const old = payloadOf(editing) ?? {};
+        const e = await encryptMessage(identity, me, { ...old, t: content }, await recipients());
+        const r = await db.from("messages").update({ content: e.content, keys: e.keys, encrypted: true, edited_at: new Date().toISOString() }).eq("id", editing.id);
+        if (r.error) throw r.error;
+        setEditing(null); setText("");
+      } catch (error) { toast.error(error instanceof Error ? error.message : "Message could not be edited"); }
+      return;
     }
-    const payload: Payload = { ...(content ? { t: content } : {}), ...(extra ? { m: extra.m } : {}) };
-    const e = await encryptMessage(identity, me, payload, rec);
-    const r = await db.from("messages").insert({ [col]: target.id, sender_id: me, content: e.content, keys: e.keys, encrypted: true, type: extra?.type ?? "text", reply_to_id: reply?.id ?? null }).select().single();
-    if (r.error) { toast.error(r.error.message); return; }
-    setMsgs((cur) => (cur.some((m) => m.id === r.data.id) ? cur : [...cur, r.data]));
-    setText(""); setReply(null);
+    const draft: Msg = {
+      id: crypto.randomUUID(), conversation_id: target.kind === "conv" ? target.id : null,
+      channel_id: target.kind === "channel" ? target.id : null, sender_id: me,
+      content: null, media_url: null, created_at: new Date().toISOString(), edited_at: null,
+      reply_to_id: reply?.id ?? null, encrypted: true,
+      type: attachment ? attachment.type.startsWith("image/") ? "image" : attachment.type.startsWith("video/") ? "video" : "file" : "text",
+      local: { payload: content ? { t: content } : {}, file: attachment ?? undefined, status: "sending" },
+    };
+    setMsgs((current) => [...current, draft]);
+    setText(""); setReply(null); setAttachment(null);
+    await transmit(draft);
   }
-  async function upload(f: File) {
-    const path = `${me}/${Date.now()}-${f.name.replace(/[^\w.-]/g, "_")}`;
-    const { blob, key } = await encryptFile(f);
-    const up = await supabase.storage.from("media").upload(path + ".enc", blob, { contentType: "application/octet-stream" });
-    if (up.error) { toast.error(up.error.message); return; }
-    const { data } = await supabase.storage.from("media").createSignedUrl(path + ".enc", 60 * 60 * 24 * 365 * 5);
-    if (!data?.signedUrl) { toast.error("Upload failed"); return; }
-    send({ type: f.type.startsWith("video") ? "video" : f.type.startsWith("image") ? "image" : "file", m: { url: data.signedUrl, key, mime: f.type || "application/octet-stream", name: f.name } });
+  async function transmit(draft: Msg) {
+    const local = draft.local;
+    if (!local || inFlight.current.has(draft.id)) return;
+    inFlight.current.add(draft.id);
+    let payload = local.payload;
+    setMsgs((current) => current.map((m) => m.id === draft.id ? { ...m, local: { ...local, status: "sending" } } : m));
+    try {
+      if (local.file && !payload.m) {
+        const error = fileTooLarge(local.file);
+        if (error) throw new Error(error);
+        const path = `${me}/${draft.id}-${crypto.randomUUID()}.enc`;
+        const { blob, key } = await encryptFile(local.file);
+        const up = await supabase.storage.from("media").upload(path, blob, { contentType: "application/octet-stream" });
+        if (up.error) throw up.error;
+        const signed = await supabase.storage.from("media").createSignedUrl(path, 60 * 60 * 24 * 365 * 5);
+        if (signed.error || !signed.data?.signedUrl) throw new Error("Upload failed");
+        payload = { ...payload, m: { url: signed.data.signedUrl, key, mime: local.file.type || "application/octet-stream", name: local.file.name } };
+      }
+      const e = await encryptMessage(identity, me, payload, await recipients());
+      let result = await db.from("messages").insert({ id: draft.id, [col]: target.id, sender_id: me, content: e.content, keys: e.keys, encrypted: true, type: draft.type, reply_to_id: draft.reply_to_id }).select().single();
+      // A previous attempt may have succeeded despite a lost response.
+      if (result.error?.code === "23505") result = await db.from("messages").select("*").eq("id", draft.id).single();
+      if (result.error || !result.data) throw result.error ?? new Error("Message could not be sent");
+      setPlain((cache) => ({ ...cache, [ck(result.data)]: payload }));
+      setMsgs((current) => current.map((m) => m.id === draft.id ? result.data : m));
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "Message could not be sent";
+      setMsgs((current) => current.map((m) => m.id === draft.id && m.local ? { ...m, local: { ...local, payload, status: "failed", error: message } } : m));
+      toast.error(message);
+    } finally { inFlight.current.delete(draft.id); }
   }
 
   const shown = useMemo(() => (q ? msgs.filter((m) => textOf(m)?.toLowerCase().includes(q.toLowerCase())) : msgs), [msgs, q, plain]);
@@ -510,22 +560,26 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
           const prev = shown[i - 1];
           const head = !prev || prev.sender_id !== m.sender_id;
           const rep = m.reply_to_id ? byId[m.reply_to_id] : null;
+           const messagePayload = payloadOf(m);
+           const messageText = textOf(m);
           return (
             <div key={m.id} onClick={() => setSel(sel === m.id ? null : m.id)} className={cn("group flex gap-2", mine ? "flex-row-reverse" : "", head && "pt-3")}>
               <div className="w-8">{head && !mine && <button title="View profile" onClick={(e) => { e.stopPropagation(); onOpenProfile(m.sender_id); }}><DecoratedAvatar user={users[m.sender_id]} size={32} /></button>}</div>
               <div className={cn("flex max-w-[80%] flex-col md:max-w-[75%]", mine && "items-end")}>
                 {head && !mine && <button onClick={(e) => { e.stopPropagation(); onOpenProfile(m.sender_id); }} className="mb-0.5 text-left text-xs font-medium text-muted-foreground hover:underline" style={users[m.sender_id]?.accent_color ? { color: users[m.sender_id]!.accent_color! } : undefined}>{uname(users[m.sender_id])}</button>}
-                <div className={cn("rounded-2xl px-3.5 py-2 text-sm", mine ? "bg-bubble-me text-bubble-me-foreground" : "bg-bubble-them")}>
+                 <div data-message-id={m.id} data-status={m.local?.status ?? "sent"} className={cn("msg-in rounded-2xl px-3.5 py-2 text-sm", mine ? "outgoing-message" : "bg-bubble-them", m.local?.status === "sending" && "outgoing-sending")}>
                   {rep && <div className="mb-1 border-l-2 border-current pl-2 text-xs opacity-60">{uname(users[rep.sender_id])}: {textOf(rep) || "media"}</div>}
                   {!m.encrypted && m.media_url && m.type === "image" && <img src={m.media_url} alt="" className="mb-1 max-h-72 rounded-xl" />}
                   {!m.encrypted && m.media_url && m.type === "video" && <video src={m.media_url} controls className="mb-1 max-h-72 rounded-xl" />}
                   {!m.encrypted && m.media_url && m.type === "file" && <a href={m.media_url} target="_blank" rel="noreferrer" className="underline">Download file</a>}
-                  {m.encrypted && payloadOf(m)?.m && <EncMedia m={payloadOf(m)!.m!} kind={m.type} />}
+                   {m.encrypted && messagePayload?.m && <EncMedia m={messagePayload.m} kind={m.type} />}
+                   {m.local?.file && !messagePayload?.m && <LocalAttachment file={m.local.file} />}
                   {textOf(m) === null ? <p className="flex items-center gap-1 italic opacity-60"><Lock className="h-3 w-3" /> Waiting for the key — it unlocks once the sender opens this chat</p>
-                    : textOf(m) ? <><p className="whitespace-pre-wrap break-words"><Linkified text={textOf(m)!} /></p>{linksIn(textOf(m)!).map((u) => <LinkPreviewCard key={u} url={u} />)}</> : null}
+                     : messageText ? <><p className="whitespace-pre-wrap break-words"><Linkified text={messageText} /></p>{!m.local && linksIn(messageText).map((u) => <LinkPreviewCard key={u} url={u} />)}</> : null}
                    <span className="mt-0.5 flex items-center justify-end gap-1 text-right text-[10px] opacity-60">
                      {m.edited_at && "edited · "}{new Date(m.created_at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}
-                     {mine && (() => {
+                     {m.local?.status === "sending" && <LoaderCircle aria-label="Sending" className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                     {mine && !m.local && (() => {
                        const intendedReaders = Object.keys(m.keys ?? {}).filter((id) => id !== me);
                        const readers = intendedReaders.length ? intendedReaders : expectedReaderIds;
                        const read = readers.length > 0 && readers.every((id) => receipts.some((receipt) => receipt.message_id === m.id && receipt.user_id === id));
@@ -533,11 +587,12 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
                      })()}
                   </span>
                 </div>
+                 {m.local?.status === "failed" && <Button type="button" size="sm" variant="ghost" className="mt-1 h-7 text-destructive" onClick={(event) => { event.stopPropagation(); void transmit(m); }} title={m.local.error}><RotateCcw className="h-3.5 w-3.5" /> Retry</Button>}
               </div>
               <div className={cn("flex items-center gap-1 transition-opacity md:opacity-0 md:group-hover:opacity-100", sel === m.id ? "opacity-100" : "hidden md:flex")}>
-                {!readOnly && <IconBtn onClick={() => setReply(m)}><Reply className="h-3.5 w-3.5" /></IconBtn>}
-                {mine && textOf(m) && <IconBtn onClick={() => { setEditing(m); setText(textOf(m) ?? ""); }}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
-                {mine && <IconBtn onClick={async () => { await db.from("messages").delete().eq("id", m.id); setMsgs((c) => c.filter((x) => x.id !== m.id)); }}><Trash2 className="h-3.5 w-3.5" /></IconBtn>}
+                 {!readOnly && !m.local && <IconBtn onClick={() => setReply(m)}><Reply className="h-3.5 w-3.5" /></IconBtn>}
+                 {mine && !m.local && textOf(m) && <IconBtn onClick={() => { setEditing(m); setText(textOf(m) ?? ""); }}><Pencil className="h-3.5 w-3.5" /></IconBtn>}
+                 {mine && m.local?.status !== "sending" && <IconBtn onClick={async () => { if (!m.local) await db.from("messages").delete().eq("id", m.id); setMsgs((c) => c.filter((x) => x.id !== m.id)); }}><Trash2 className="h-3.5 w-3.5" /></IconBtn>}
               </div>
             </div>
           );
@@ -562,16 +617,27 @@ function ChatPane({ target, me, users, identity, memberIds, onOpenDm, onOpenProf
               <button onClick={() => { setReply(null); setEditing(null); setText(""); }}><X className="h-3.5 w-3.5" /></button>
             </div>
           )}
-          <form onSubmit={(e) => { e.preventDefault(); send(); }} className="flex items-center gap-2">
-            <input ref={fileRef} type="file" hidden accept="image/*,video/*,.pdf,.doc,.docx,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) upload(f); e.target.value = ""; }} />
-            <Button type="button" size="icon" variant="ghost" onClick={() => fileRef.current?.click()}><ImagePlus className="h-5 w-5" /></Button>
-            <Input value={text} onChange={(e) => setText(e.target.value)} placeholder={`Message ${title}`} className="h-11 rounded-full bg-muted text-base md:text-sm" />
-            <Button size="icon" className="h-11 w-11 shrink-0 rounded-full"><Send className="h-4 w-4" /></Button>
+           {attachment && <div className="relative mb-2 flex w-fit max-w-full items-center gap-3 rounded-lg border bg-muted p-2 pr-10">
+             {attachmentUrl && <img src={attachmentUrl} alt="Attachment preview" className="h-24 w-32 rounded object-contain" />}
+             <span className="min-w-0 truncate text-xs">{attachment.name}</span>
+             <Button type="button" variant="ghost" size="icon" aria-label="Remove attachment" className="absolute right-1 top-1 h-7 w-7" onClick={() => setAttachment(null)}><X className="h-4 w-4" /></Button>
+           </div>}
+           <form onSubmit={(e) => { e.preventDefault(); void send(); }} onPaste={(e) => { if (editing) return; const images = clipboardImages(e.clipboardData.items); if (!images.length) return; e.preventDefault(); attach(images[0]); }} className="flex items-center gap-2">
+             <input ref={fileRef} type="file" hidden accept="image/*,video/*,.pdf,.doc,.docx,.zip" onChange={(e) => { const f = e.target.files?.[0]; if (f) attach(f); e.target.value = ""; }} />
+             <Button type="button" size="icon" variant="ghost" disabled={!!editing} aria-label="Attach file" onClick={() => fileRef.current?.click()}><ImagePlus className="h-5 w-5" /></Button>
+             <Input aria-label="Message" value={text} onChange={(e) => setText(e.target.value)} placeholder={`Message ${title}`} className="h-11 rounded-full bg-muted text-base md:text-sm" />
+             <Button aria-label="Send message" disabled={!text.trim() && !attachment} size="icon" className="h-11 w-11 shrink-0 rounded-full"><Send className="h-4 w-4" /></Button>
           </form>
         </div>
       )}
     </>
   );
+}
+
+function LocalAttachment({ file }: { file: File }) {
+  const [url, setUrl] = useState<string | null>(null);
+  useEffect(() => { const objectUrl = URL.createObjectURL(file); setUrl(objectUrl); return () => URL.revokeObjectURL(objectUrl); }, [file]);
+  return file.type.startsWith("image/") && url ? <img src={url} alt={file.name} className="mb-1 max-h-72 max-w-full rounded-lg" /> : <p className="break-all">{file.name}</p>;
 }
 
 function IconBtn({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {

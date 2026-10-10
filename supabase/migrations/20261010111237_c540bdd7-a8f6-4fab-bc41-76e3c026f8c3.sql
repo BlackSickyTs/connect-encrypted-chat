@@ -1,0 +1,2 @@
+REVOKE EXECUTE ON FUNCTION public.guard_roles(), public.guard_member_roles() FROM PUBLIC, anon, authenticated;
+REVOKE EXECUTE ON FUNCTION public.server_base_perms(uuid,uuid), public.channel_perms_for(uuid,uuid) FROM authenticated;

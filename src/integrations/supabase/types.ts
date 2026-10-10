@@ -14,14 +14,13 @@ export type Database = {
   }
   public: {
     Tables: {
-      channels: {
+      channel_categories: {
         Row: {
           created_at: string
           id: string
           name: string
           position: number
           server_id: string
-          type: string
         }
         Insert: {
           created_at?: string
@@ -29,7 +28,6 @@ export type Database = {
           name: string
           position?: number
           server_id: string
-          type?: string
         }
         Update: {
           created_at?: string
@@ -37,9 +35,121 @@ export type Database = {
           name?: string
           position?: number
           server_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_categories_server_id_fkey"
+            columns: ["server_id"]
+            isOneToOne: false
+            referencedRelation: "servers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channel_overrides: {
+        Row: {
+          allow: number
+          category_id: string | null
+          channel_id: string | null
+          created_at: string
+          deny: number
+          id: string
+          role_id: string
+          server_id: string
+          updated_at: string
+        }
+        Insert: {
+          allow?: number
+          category_id?: string | null
+          channel_id?: string | null
+          created_at?: string
+          deny?: number
+          id?: string
+          role_id: string
+          server_id: string
+          updated_at?: string
+        }
+        Update: {
+          allow?: number
+          category_id?: string | null
+          channel_id?: string | null
+          created_at?: string
+          deny?: number
+          id?: string
+          role_id?: string
+          server_id?: string
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "channel_overrides_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "channel_categories"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_overrides_channel_id_fkey"
+            columns: ["channel_id"]
+            isOneToOne: false
+            referencedRelation: "channels"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_overrides_role_id_fkey"
+            columns: ["role_id"]
+            isOneToOne: false
+            referencedRelation: "server_roles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "channel_overrides_server_id_fkey"
+            columns: ["server_id"]
+            isOneToOne: false
+            referencedRelation: "servers"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      channels: {
+        Row: {
+          category_id: string | null
+          created_at: string
+          id: string
+          name: string
+          position: number
+          server_id: string
+          topic: string | null
+          type: string
+        }
+        Insert: {
+          category_id?: string | null
+          created_at?: string
+          id?: string
+          name: string
+          position?: number
+          server_id: string
+          topic?: string | null
+          type?: string
+        }
+        Update: {
+          category_id?: string | null
+          created_at?: string
+          id?: string
+          name?: string
+          position?: number
+          server_id?: string
+          topic?: string | null
           type?: string
         }
         Relationships: [
+          {
+            foreignKeyName: "channels_category_id_fkey"
+            columns: ["category_id"]
+            isOneToOne: false
+            referencedRelation: "channel_categories"
+            referencedColumns: ["id"]
+          },
           {
             foreignKeyName: "channels_server_id_servers_id_fk"
             columns: ["server_id"]
@@ -111,6 +221,52 @@ export type Database = {
           type?: string
         }
         Relationships: []
+      }
+      member_roles: {
+        Row: {
+          created_at: string
+          id: string
+          role_id: string
+          server_id: string
+          user_id: string
+        }
+        Insert: {
+          created_at?: string
+          id?: string
+          role_id: string
+          server_id: string
+          user_id: string
+        }
+        Update: {
+          created_at?: string
+          id?: string
+          role_id?: string
+          server_id?: string
+          user_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "member_roles_role_id_fkey"
+            columns: ["role_id"]
+            isOneToOne: false
+            referencedRelation: "server_roles"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_roles_server_id_fkey"
+            columns: ["server_id"]
+            isOneToOne: false
+            referencedRelation: "servers"
+            referencedColumns: ["id"]
+          },
+          {
+            foreignKeyName: "member_roles_user_id_fkey"
+            columns: ["user_id"]
+            isOneToOne: false
+            referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
       }
       message_receipts: {
         Row: {
@@ -266,6 +422,47 @@ export type Database = {
             columns: ["user_id"]
             isOneToOne: false
             referencedRelation: "users"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
+      server_roles: {
+        Row: {
+          color: string | null
+          created_at: string
+          id: string
+          is_default: boolean
+          name: string
+          permissions: number
+          position: number
+          server_id: string
+        }
+        Insert: {
+          color?: string | null
+          created_at?: string
+          id?: string
+          is_default?: boolean
+          name: string
+          permissions?: number
+          position?: number
+          server_id: string
+        }
+        Update: {
+          color?: string | null
+          created_at?: string
+          id?: string
+          is_default?: boolean
+          name?: string
+          permissions?: number
+          position?: number
+          server_id?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "server_roles_server_id_fkey"
+            columns: ["server_id"]
+            isOneToOne: false
+            referencedRelation: "servers"
             referencedColumns: ["id"]
           },
         ]
@@ -456,6 +653,10 @@ export type Database = {
       }
       can_access_channel: { Args: { _chid: string }; Returns: boolean }
       channel_member_ids: { Args: { _chid: string }; Returns: string[] }
+      channel_perms_for: {
+        Args: { _chid: string; _uid: string }
+        Returns: number
+      }
       create_group: {
         Args: { _members: string[]; _name: string }
         Returns: string
@@ -475,6 +676,10 @@ export type Database = {
           public_key: string
         }[]
       }
+      has_server_perm: {
+        Args: { _bit: number; _sid: string }
+        Returns: boolean
+      }
       is_blocked_between: { Args: { _a: string; _b: string }; Returns: boolean }
       is_conv_member: { Args: { _cid: string }; Returns: boolean }
       is_server_admin: { Args: { _sid: string }; Returns: boolean }
@@ -484,6 +689,7 @@ export type Database = {
         Args: { _kind: string; _target_id: string }
         Returns: undefined
       }
+      my_channel_perms: { Args: { _chid: string }; Returns: number }
       my_conversations: {
         Args: never
         Returns: {
@@ -495,6 +701,7 @@ export type Database = {
           type: string
         }[]
       }
+      my_server_perms: { Args: { _sid: string }; Returns: number }
       my_unread_counts: {
         Args: never
         Returns: {
@@ -502,6 +709,10 @@ export type Database = {
           target_type: string
           unread_count: number
         }[]
+      }
+      server_base_perms: {
+        Args: { _sid: string; _uid: string }
+        Returns: number
       }
       set_my_keys: {
         Args: { _backup: string; _public_key: string; _salt: string }

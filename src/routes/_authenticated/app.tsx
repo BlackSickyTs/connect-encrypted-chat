@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
-  Hash, Megaphone, MessageCircle, Plus, Send, Users, LogOut, ImagePlus, Search, Copy, Trash2, Pencil, Reply, X, ArrowLeft, CheckCheck, LoaderCircle, RotateCcw,
+  Hash, Megaphone, MessageCircle, Plus, Send, Users, LogOut, ImagePlus, Search, Copy, Trash2, Pencil, Reply, X, ArrowLeft, CheckCheck, LoaderCircle, RotateCcw, Settings2, FolderPlus,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { Button } from "@/components/ui/button";
@@ -15,6 +15,8 @@ import { LinkPreviewCard, Linkified, linksIn } from "@/components/link-preview";
 import { loadIdentity, unlockWithPassword, forgetIdentity, encryptMessage, decryptMessage, shareKey, encryptFile, decryptFileUrl, type Identity, type Payload } from "@/lib/e2e";
 import { fileTooLarge } from "@/lib/limits";
 import { clipboardImages } from "@/lib/clipboard";
+import { ServerSettingsDialog, ChannelEditorDialog, CreateChannelDialog, type Category } from "@/components/server-settings";
+import { P, has } from "@/lib/permissions";
 
 export const Route = createFileRoute("/_authenticated/app")({
   head: () => ({
@@ -35,7 +37,7 @@ const db = supabase as any;
 
 type Conv = { id: string; type: string; name: string | null; members: User[]; myStatus: string };
 type Server = { id: string; name: string; owner_id: string; invite_code: string | null };
-type Channel = { id: string; server_id: string; name: string; type: string; position: number };
+type Channel = { id: string; server_id: string; name: string; type: string; position: number; category_id: string | null; topic: string | null };
 type Msg = {
   id: string; conversation_id: string | null; channel_id: string | null; sender_id: string; content: string | null;
   type: string; media_url: string | null; created_at: string; reply_to_id: string | null; edited_at: string | null;
@@ -63,7 +65,14 @@ function ChatApp() {
   const [users, setUsers] = useState<Record<string, User>>({});
   const [target, setTarget] = useState<Target>(null);
   const [tab, setTab] = useState<"chats" | "servers">("chats");
-  const [dialog, setDialog] = useState<null | "dm" | "group" | "server" | "channel" | "profile">(null);
+  const [dialog, setDialog] = useState<null | "dm" | "group" | "server" | "profile">(null);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [myPerms, setMyPerms] = useState(0);
+  const [chanPerms, setChanPerms] = useState(1023);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<{ channel?: Channel; category?: Category } | null>(null);
+  const [createChan, setCreateChan] = useState<null | "channel" | "category">(null);
+  const [createCat, setCreateCat] = useState<string | null>(null);
 
   const [profileId, setProfileId] = useState<string | null>(null);
   const [blocks, setBlocks] = useState<string[]>([]);
@@ -94,8 +103,11 @@ function ChatApp() {
     setUnread(Object.fromEntries((data ?? []).map((row: { target_type: string; target_id: string; unread_count: number }) => [`${row.target_type}:${row.target_id}`, Number(row.unread_count)])));
   }
   async function loadChannels(sid: string) {
-    const { data } = await db.from("channels").select("*").eq("server_id", sid).order("position");
-    setChannels(data ?? []);
+    const [{ data }, { data: cats }] = await Promise.all([
+      db.from("channels").select("*").eq("server_id", sid).order("position"),
+      db.from("channel_categories").select("*").eq("server_id", sid).order("position"),
+    ]);
+    setChannels(data ?? []); setCategories(cats ?? []);
     return data as Channel[];
   }
   useEffect(() => {
@@ -118,9 +130,15 @@ function ChatApp() {
   const [showReq, setShowReq] = useState(false);
   const listed = showReq ? requests : accepted;
   useEffect(() => {
-    if (view !== "chats") loadChannels(view).then((ch) => ch?.[0] && setTarget({ kind: "channel", id: ch.find((c) => c.type === "text")?.id ?? ch[0].id }));
-    else setTarget(null);
+    if (view !== "chats") {
+      loadChannels(view).then((ch) => ch?.[0] && setTarget({ kind: "channel", id: ch.find((c) => c.type === "text")?.id ?? ch[0].id }));
+      db.rpc("my_server_perms", { _sid: view }).then((r: { data: number | null }) => setMyPerms(Number(r.data ?? 0)));
+    } else setTarget(null);
   }, [view]);
+  useEffect(() => {
+    if (target?.kind !== "channel") { setChanPerms(1023); return; }
+    db.rpc("my_channel_perms", { _chid: target.id }).then((r: { data: number | null }) => setChanPerms(Number(r.data ?? 0)));
+  }, [target?.id]);
 
   const convTitle = (c: Conv) => {
     if (c.type === "group") return c.name || "Group";

@@ -263,6 +263,9 @@ function ChatApp() {
               <div className="flex min-w-0 items-center gap-2">
                 <Button size="icon" variant="ghost" className="-ml-2 shrink-0 md:hidden" onClick={() => { setView("chats"); setTab("servers"); }}><ArrowLeft className="h-5 w-5" /></Button>
                 <h2 className="truncate text-2xl font-bold md:text-lg">{server.name}</h2>
+                {(isOwner || has(myPerms, P.MANAGE_SERVER) || has(myPerms, P.MANAGE_ROLES) || has(myPerms, P.MANAGE_CHANNELS)) && (
+                  <Button size="icon" variant="ghost" title="Server settings" aria-label="Server settings" onClick={() => setSettingsOpen(true)}><Settings2 className="h-4 w-4" /></Button>
+                )}
               </div>
               <button className="mt-1 flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"
                 onClick={() => { navigator.clipboard.writeText(server.invite_code ?? ""); toast.success("Invite code copied"); }}>
@@ -272,14 +275,27 @@ function ChatApp() {
             <div className="flex-1 overflow-y-auto p-2">
               <div className="flex items-center justify-between px-2 py-1 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
                 Channels
-                {isOwner && <button onClick={() => setDialog("channel")}><Plus className="h-4 w-4" /></button>}
+                {has(myPerms, P.MANAGE_CHANNELS) && (
+                  <span className="flex gap-1">
+                    <button title="New category" aria-label="New category" onClick={() => { setCreateCat(null); setCreateChan("category"); }}><FolderPlus className="h-4 w-4" /></button>
+                    <button title="New channel" aria-label="New channel" onClick={() => { setCreateCat(null); setCreateChan("channel"); }}><Plus className="h-4 w-4" /></button>
+                  </span>
+                )}
               </div>
-              {channels.map((ch) => (
-                <button key={ch.id} onClick={() => setTarget({ kind: "channel", id: ch.id })}
-                  className={cn("flex w-full items-center gap-2 rounded-xl px-3 py-3 text-base md:rounded-lg md:px-2 md:py-1.5 md:text-sm text-muted-foreground hover:bg-accent hover:text-foreground", target?.id === ch.id && "bg-accent text-foreground")}>
-                   {ch.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />} <span className="min-w-0 flex-1 truncate">{ch.name}</span>
-                   <UnreadBadge count={unread[`channel:${ch.id}`] ?? 0} />
-                </button>
+              {channels.filter((c) => !c.category_id).map(channelButton)}
+              {categories.map((cat) => (
+                <div key={cat.id} className="mt-2">
+                  <div className="group flex items-center justify-between px-2 py-1 text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                    <span className="min-w-0 truncate">{cat.name}</span>
+                    {has(myPerms, P.MANAGE_CHANNELS) && (
+                      <span className="flex shrink-0 gap-1 opacity-100 transition md:opacity-0 md:group-hover:opacity-100">
+                        <button title="Edit category" aria-label="Edit category" onClick={() => setEditTarget({ category: cat })}><Pencil className="h-3.5 w-3.5" /></button>
+                        <button title="New channel here" aria-label="New channel here" onClick={() => { setCreateCat(cat.id); setCreateChan("channel"); }}><Plus className="h-3.5 w-3.5" /></button>
+                      </span>
+                    )}
+                  </div>
+                  {channels.filter((c) => c.category_id === cat.id).map(channelButton)}
+                </div>
               ))}
               <div className="mt-4 px-2">
                 <Button variant="ghost" size="sm" className="w-full justify-start text-destructive" onClick={async () => {
@@ -311,7 +327,8 @@ function ChatApp() {
             memberIds={activeConv?.members.map((m) => m.id) ?? []} onOpenDm={(uid) => openDm(uid)} onOpenProfile={setProfileId}
             title={activeConv ? convTitle(activeConv) : activeChannel?.name ?? ""}
             icon={activeChannel ? (activeChannel.type === "announcement" ? <Megaphone className="h-4 w-4" /> : <Hash className="h-4 w-4" />) : null}
-            readOnly={activeChannel?.type === "announcement" && !isOwner}
+            readOnly={target.kind === "channel" && ((activeChannel?.type === "announcement" && !isOwner) || !has(chanPerms, P.SEND))}
+            canAttach={target.kind === "conv" || has(chanPerms, P.ATTACH)}
             pending={activeConv?.myStatus === "pending"}
              onRead={loadUnread}
             onRespond={async (ok) => {
@@ -340,7 +357,16 @@ function ChatApp() {
           setDialog(null); await loadConvs(); setView("chats"); setTarget({ kind: "conv", id: r.data });
         }} />
       <ServerDialog open={dialog === "server"} onClose={() => setDialog(null)} onDone={async (sid) => { setDialog(null); await loadServers(); setView(sid); }} />
-      <ChannelDialog open={dialog === "channel"} serverId={view} onClose={() => setDialog(null)} onDone={() => { setDialog(null); loadChannels(view); }} />
+      {view !== "chats" && server && (
+        <>
+          <CreateChannelDialog open={createChan !== null} mode={createChan ?? "channel"} serverId={view} categories={categories} defaultCategory={createCat}
+            onClose={() => setCreateChan(null)} onDone={() => { setCreateChan(null); loadChannels(view); }} />
+          <ServerSettingsDialog open={settingsOpen} serverId={view} serverName={server.name} myPerms={isOwner ? 1023 : myPerms} isOwner={isOwner} users={users}
+            onClose={() => setSettingsOpen(false)} onChanged={() => { loadServers(); loadChannels(view); }} />
+          <ChannelEditorDialog open={!!editTarget} serverId={view} channel={editTarget?.channel ?? null} category={editTarget?.category ?? null} categories={categories}
+            onClose={() => setEditTarget(null)} onChanged={() => loadChannels(view)} />
+        </>
+      )}
       <ProfileCardDialog user={profileId ? users[profileId] ?? null : null} me={me} blocked={!!profileId && blocks.includes(profileId)}
         mutedUser={!!profileId && mutes.some((m) => m.target_type === "user" && m.target_id === profileId)}
         onClose={() => setProfileId(null)} onMessage={(id) => { setProfileId(null); openDm(id); }}
